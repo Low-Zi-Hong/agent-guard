@@ -1,27 +1,59 @@
 # agent-guard
 
-`agent-guard` is a standalone, cross-platform Rust CLI that scaffolds and enforces the standardized repository architecture. It combines shrink-only size ratchets, architecture policy checks, and versioned preset Markdown synchronization.
+`agent-guard` is a standalone, cross-platform CLI that keeps repository architecture and size budgets enforceable. It scaffolds governance files, records shrink-only size ratchets, checks spec mirrors, and syncs versioned Markdown presets. It ships as a single binary with no runtime dependencies.
 
-## Checks
+## What It Does
 
-| Check | Enforced by default | Measurement |
-| --- | --- | --- |
-| Size ratchet | Yes | 600 lines per source file, 80 per function, 250 per Markdown file |
-| `CLAUDE.md` pointer | Yes | Must trim to exactly one required line |
-| Pure source directories | Yes | No `.md` files inside `src_dir` |
-| Spec 1:1 mirrors | Warn only | Every primary source file has a mirrored `<spec_dir>/<path>.md` |
-| Managed presets | `--sync` or auto | Pulls newer GitHub preset Markdown files before checks |
+- **Size ratchets** — 600-line source files, 80-line functions, and 250-line Markdown documents. Existing debt can be grandfathered, but every cap may only shrink.
+- **Architecture scaffolding** — `agent-guard init` writes `AGENTS.md`, `CLAUDE.md`, repository rules, a pre-commit hook, app directories, and an initial baseline.
+- **Spec mirror checks** — every primary source file can require a matching document under `spec/`, so behavior and documentation stay aligned.
+- **Versioned preset sync** — managed Markdown presets carry a version header and can be pulled from GitHub without embedding rules in the binary.
+- **AI skill discovery** — `init` writes `.agents/skills/agent-guard/SKILL.md`, which Claude Code, Cursor, and OpenCode can discover automatically.
 
-The checker walks the repository with `.gitignore` support, ignores common vendored directories, and compares current sizes with a committed `.file-sizes.json` baseline. All findings are reported before exiting with code `1`.
+Works on Windows, macOS, and Linux.
 
-## Installation
+## Quick Install
 
-```sh
-cargo build --release
-cargo install --path .
+### Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/Low-Zi-Hong/agent-guard/main/install.ps1 | iex
 ```
 
-Prebuilt artifacts are published for `v*` tags: `agent-guard-windows-x86_64.exe` and `agent-guard-linux-x86_64` (static musl build).
+The Windows installer places the binary in `%LOCALAPPDATA%\agent-guard\bin`, adds that directory to your user `PATH`, and updates the current session.
+
+### macOS and Linux
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Low-Zi-Hong/agent-guard/main/install.sh | sh
+```
+
+The shell installer uses `/usr/local/bin` when it is writable, otherwise `$HOME/.local/bin`. It prints PATH instructions when the install directory is not already on your `PATH`.
+
+### Rust Users
+
+```sh
+cargo install --git https://github.com/Low-Zi-Hong/agent-guard
+```
+
+No Rust toolchain is required for the prebuilt binaries. Every tagged release publishes these assets:
+
+| Platform | Release asset |
+| --- | --- |
+| Windows x86_64 | `agent-guard-windows-x86_64.exe` |
+| Linux x86_64 (static musl) | `agent-guard-linux-x86_64` |
+| macOS Apple Silicon | `agent-guard-macos-aarch64` |
+| macOS Intel | `agent-guard-macos-x86_64` |
+
+## AI Agent Zero-Config Prompt
+
+Give this three-line prompt to Claude Code, Cursor, or OpenCode:
+
+```text
+Install agent-guard for this operating system using the one-line installer from https://github.com/Low-Zi-Hong/agent-guard#quick-install.
+Run `agent-guard init` in this repository and review every file it creates.
+Run `agent-guard check` and fix any reported violations without weakening the configured limits.
+```
 
 ## Quick Start
 
@@ -45,6 +77,18 @@ agent-guard baseline
 ```
 
 Running `agent-guard` without a subcommand is the same as `agent-guard check`.
+
+## What `check` Enforces
+
+| Check | Default | Measurement |
+| --- | --- | --- |
+| Size ratchet | Yes | 600 lines per source file, 80 per function, 250 per Markdown file |
+| `CLAUDE.md` pointer | Yes | Must trim to exactly one required line |
+| Pure source directories | Yes | No `.md` files inside `src_dir` |
+| Spec 1:1 mirrors | Warn only | Every primary source file has a mirrored `<spec_dir>/<path>.md` |
+| Managed presets | `--sync` or auto | Pulls newer GitHub preset Markdown files before checks |
+
+The checker walks the repository with `.gitignore` support, skips common vendored directories, and compares current sizes with a committed `.file-sizes.json` baseline. All findings are reported before exiting with code `1`.
 
 ## Scaffolded Layout
 
@@ -72,6 +116,28 @@ Running `agent-guard` without a subcommand is the same as `agent-guard check`.
 ```
 
 `init` also runs `git config core.hooksPath .githooks` when `.git` exists. The pre-commit hook runs `agent-guard check` and refuses to commit when the binary is missing from `PATH`.
+
+## CLI Reference
+
+### `agent-guard init [--apps name1,name2] [--force]`
+
+Writes governance files, hooks, app directories, a skill, and the initial baseline. `--apps` enables multi-app mode; `--force` overwrites existing scaffold files.
+
+### `agent-guard check [--sync] [--json]`
+
+Runs the size ratchet and every architecture policy check, reports all findings, and exits `1` when any error remains. Spec-mirror warnings do not fail the run. `--sync` pulls newer presets first; explicit sync failures fail the check, while automatic sync failures warn and continue offline. `--json` emits `passed`, `errors`, `warnings`, and `messages`.
+
+### `agent-guard count <paths> [--json]` / `countline`
+
+Measures Markdown, source, and other text files against effective limits and ratchet caps. `countline` is an alias. It exits `0` when every target is readable, even when a budget is `OVER`.
+
+### `agent-guard baseline`
+
+Snapshots current over-limit entries as shrink-only caps. Existing `generated` entries are preserved. Use it only for intentional legacy debt; new code must stay within the default limits.
+
+### `agent-guard update [--dry-run]`
+
+Pulls newer managed preset Markdown files from GitHub. `--dry-run` reports pending changes without writing.
 
 ## Configuration
 
@@ -103,8 +169,6 @@ spec_dir = "spec"
 
 - `spec_mirror_mode`: `"off"`, `"warn"` (default), or `"error"`.
 - Managed preset Markdown starts with `<!-- agent-guard-preset: <name>@<x.y.z> -->` on line 1.
-- `agent-guard update [--dry-run]` replaces missing, invalid, or older local presets.
-- `check --sync` or `auto_update_on_check = true` pulls before checks; offline auto-sync warns and continues.
 - An empty `[[apps]]` list means a single app rooted at `.` with `src/` and `spec/`.
 - When `agent-guard.toml` is absent, `.file-sizes.json` limits apply; when present, its thresholds override them.
 
@@ -124,24 +188,6 @@ spec_dir = "spec"
 - `generated`: paths excluded from scanning entirely.
 
 All caps are shrink-only. A cap that is no longer necessary must be removed.
-
-## Commands
-
-### `agent-guard count <paths> [--json]`
-
-Measures Markdown, source, and other text files against the effective TOML limits and ratchet caps. `countline` is an alias. Markdown reports total lines; source files report non-blank lines and every detected function; other text files report total and non-blank lines. `--json` emits structured output with `limits`, `files`, and `errors`. It exits `0` when every target is readable, even when a budget is `OVER`.
-
-### `agent-guard check [--sync] [--json]`
-
-Runs the size ratchet and every architecture policy check, reports all findings, and exits `1` when any error remains. Spec-mirror warnings do not fail the run. `--sync` pulls newer presets first; automatic sync failures are warnings, while explicit `--sync` failures fail the check. `--json` emits `passed`, `errors`, `warnings`, and `messages` for agents and scripts.
-
-### `agent-guard update [--dry-run]`
-
-Pulls newer managed preset Markdown files from GitHub. `--dry-run` reports pending changes without writing.
-
-### `agent-guard baseline`
-
-Snapshots current over-limit entries as shrink-only caps. Existing `generated` entries are preserved. Use it only for intentional legacy debt; new code must stay within the default limits.
 
 ## Agent Skill
 

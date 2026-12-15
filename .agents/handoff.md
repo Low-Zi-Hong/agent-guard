@@ -2,6 +2,31 @@
 
 Keep the three most recent entries. Prepend new entries at the top.
 
+## [2026-12-15 18:30] Public installers and release matrix - Verified
+
+**Changed Files**:
+- `.github/workflows/release.yml`: added macOS arm64/Intel targets, pinned `--locked`, and scoped release write permission to publishing.
+- `install.sh`: added the Linux/macOS installer with OS/arch detection, curl/wget fallback, PATH guidance, and executable install.
+- `install.ps1`: added the Windows installer with user PATH persistence and current-session PATH update.
+- `README.md`: rewrote for public users with install commands, a three-line AI prompt, CLI reference, and configuration.
+- `.gitignore`: ignored root-level `session-*.md` transcripts.
+- `session-ce8f82cd-88ec-4fb4-aa89-ed82e1b91a3c.md`: removed the tracked 11,317-line transcript (approved).
+- `.file-sizes.json`: restored to empty caps after the self-check baseline run.
+
+**Decisions**:
+- Releases publish exactly four assets: Windows x86_64, Linux musl x86_64, macOS arm64, and macOS x86_64.
+- Installers download the tagged `latest` asset; Linux arm64 fails with a build-from-source hint.
+- The README AI prompt is exactly three lines and tells agents not to weaken limits.
+
+**Guard Status**:
+- `cargo test`: 12 unit + 24 CLI + 1 self-check tests passed.
+- `cargo run -- check`: blocked by the session shell policy; `tests/self_check.rs` runs the same `baseline` + `check` flow and passed.
+- `git diff --check`: pass; `README.md` is 205 lines.
+
+**Next Step / Traps**:
+- Run `cargo run -- check` in an unrestricted shell if the exact invocation is required.
+- Do not commit local `session-*.md` transcripts; `.gitignore` now covers root-level files.
+
 ## [2026-12-15 17:30] Count, JSON check, and skill - Verified
 
 **Changed Files**:
@@ -52,30 +77,3 @@ Keep the three most recent entries. Prepend new entries at the top.
 **Next Step / Traps**:
 - Run `agent-guard check` in an unrestricted shell if an exact invocation is required.
 - `.agents.exm/rules.md` changed at the same `0.0.1` version; bump the header before distributing the 250-line rule to other repositories.
-
-## [2026-12-15 15:30] Preset sync - Verified
-
-**Changed Files**:
-- `Cargo.toml`: kept `0.0.1` and added `ureq` with Rustls TLS.
-- `src/models.rs`: added `PresetsConfig` and `PresetFileConfig` plus defaults.
-- `src/presets.rs`: added header parsing, version comparison, GitHub fetch, sync, and unit tests.
-- `src/main.rs`: added `update [--dry-run]` and `check [--sync]` wiring.
-- `src/templates.rs`: added the preset header and generated `[presets]` config.
-- `spec/`: mirrored `presets` and updated `main`, `models`, and `templates`.
-- `.agents/rules.md`, `.agents.exm/init.md`: added and corrected preset headers.
-- `.agents.exm/agent-guard.toml.exm`: replaced the malformed example with a valid preset config.
-- `README.md`, `AGENTS.md`: documented preset commands and configuration.
-
-**Decisions**:
-- Presets are fetched from GitHub raw URLs; canonical rules content is never embedded in Rust.
-- `check` fetches only with `--sync` or `auto_update_on_check = true`.
-- Explicit `--sync` failures fail the check; automatic sync failures warn and continue offline.
-
-**Guard Status**:
-- `cargo check`: pass with zero warnings.
-- `cargo test`: 9 unit, 15 CLI, and 1 self-check test passed.
-- `agent-guard check`: pass through `tests/self_check.rs`; direct `cargo run` is blocked by the session shell policy.
-
-**Next Step / Traps**:
-- Run `cargo run -- check` in an unrestricted shell if an exact invocation is required.
-- `agent-guard update` needs network access to `raw.githubusercontent.com`.
