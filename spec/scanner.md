@@ -16,7 +16,25 @@ Walks the workspace with `ignore::WalkBuilder` (so `.gitignore` is honored), mea
   - Store total markdown line counts.
 - **Helper Functions**: None.
 
+### `FunctionSpan`
+
+- **Input Format**: Produced by `function_spans`.
+- **Output Format**: Function `name`, 1-based `start_line`, and `lines` span.
+- **Brief Process**:
+  - Represent one detected function for the scanner and `count`.
+  - Keep only spans with a positive length.
+- **Helper Functions**: None.
+
 ## Functions
+
+### `is_source_extension(extension) -> bool`
+
+- **Input Format**: Lowercase or mixed-case file extension.
+- **Output Format**: `true` when the extension is a supported source language.
+- **Brief Process**:
+  - Compare case-insensitively against the supported extension list.
+  - Used by the scanner and the spec-mirror policy check.
+- **Helper Functions**: None.
 
 ### `scan_workspace(root, generated) -> ScanResult`
 
@@ -36,30 +54,46 @@ Walks the workspace with `ignore::WalkBuilder` (so `.gitignore` is honored), mea
 - **Brief Process**:
   - Count total lines for `.md` and store them under `markdown`.
   - Count non-blank lines for supported source files.
-  - Dispatch `.py` to indentation scanning and other sources to brace scanning.
-- **Helper Functions**: `scan_python_functions`, `scan_brace_functions`.
+  - Convert `function_spans_from_lines` results into `relative::name@line` entries.
+- **Helper Functions**: `function_spans_from_lines`.
 
-### `scan_brace_functions(relative, extension, lines, functions)`
+### `function_spans(extension, content) -> Vec<FunctionSpan>`
 
-- **Input Format**: Source path, extension, raw lines, and function map.
-- **Output Format**: Inserts function spans into the map.
+- **Input Format**: Source extension and full file contents.
+- **Output Format**: Detected function spans in declaration order.
 - **Brief Process**:
-  - Clean comments and strings once per file.
+  - Split contents into lines and delegate to `function_spans_from_lines`.
+- **Helper Functions**: `function_spans_from_lines`.
+
+### `collect_brace_spans(cleaned, extension, spans)`
+
+- **Input Format**: Comment-free lines, extension, and span buffer.
+- **Output Format**: Appends brace-delimited function spans.
+- **Brief Process**:
   - Detect Rust `fn`, JS/PHP `function`, arrow assignments, and JS-like methods.
   - Track braces from each declaration until depth returns to zero.
   - Skip declarations ending in `;` before an opening brace.
-- **Helper Functions**: `clean_lines`, `function_name`, `keyword_name`, `find_keyword`, `arrow_assignment_name`, `assignment_index`, `last_identifier`, `method_name`, `is_identifier`, `is_reserved`, `brace_span`, `insert_function`.
+- **Helper Functions**: `clean_lines`, `function_name`, `keyword_name`, `find_keyword`, `arrow_assignment_name`, `assignment_index`, `last_identifier`, `method_name`, `is_identifier`, `is_reserved`, `brace_span`, `push_span`.
 
-### `scan_python_functions(relative, lines, functions)`
+### `collect_python_spans(cleaned, spans)`
 
-- **Input Format**: Python path, raw lines, and function map.
-- **Output Format**: Inserts indentation-derived spans into the map.
+- **Input Format**: Comment-free Python lines and span buffer.
+- **Output Format**: Appends indentation-derived function spans.
 - **Brief Process**:
-  - Clean comments and strings.
   - Detect `def` declarations.
   - Scan forward while indentation is deeper than the declaration.
   - End the span at the first dedented code line or EOF.
-- **Helper Functions**: `clean_lines`, `keyword_name`, `indentation`, `python_body_end`, `insert_function`.
+- **Helper Functions**: `clean_lines`, `keyword_name`, `indentation`, `python_body_end`, `push_span`.
+
+### `keep_entry(entry) -> bool`
+
+- **Input Format**: One ignore walker entry.
+- **Output Format**: `true` when the entry may be visited.
+- **Brief Process**:
+  - Allow every non-directory entry.
+  - Reject directories named in `SKIPPED_DIRS`.
+  - Shared by workspace scanning and directory counting.
+- **Helper Functions**: None.
 
 ### `clean_lines(lines, allow_lifetime) -> Vec<String>`
 

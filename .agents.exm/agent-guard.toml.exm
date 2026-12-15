@@ -1,0 +1,51 @@
+# Example configuration template for agent-guard.
+# Copy this file to `agent-guard.toml` in your project root and adjust paths as needed.
+
+max_file_lines = 600
+max_function_lines = 80
+max_markdown_lines = 250
+enforce_claude_pointer = true
+forbid_md_in_src = true
+spec_mirror_mode = "warn"
+
+[presets]
+# GitHub repository hosting canonical preset Markdown files.
+repo = "Low-Zi-Hong/agent-guard"
+branch = "main"
+# When true, `agent-guard check` pulls newer presets automatically.
+# When false, presets update only on `agent-guard update` or `agent-guard check --sync`.
+auto_update_on_check = false
+
+[[presets.files]]
+local = ".agents/rules.md"
+remote = ".agents.exm/rules.md"
+
+[[presets.files]]
+local = ".agents/init.md"
+remote = ".agents.exm/init.md"
+
+# Optional: add more managed preset files (e.g., shared workflow skills) below.
+# [[presets.files]]
+# local = ".agents/skills/refactor/SKILL.md"
+# remote = "presets/skills/refactor/SKILL.md"
+
+# --- Sub-application mappings ---
+# For a single-app repository, keep only one entry pointing to root:
+[[apps]]
+name = "app"
+root = "."
+src_dir = "src"
+spec_dir = "spec"
+
+# For a multi-app monorepo, replace the single entry above with one [[apps]] block per service:
+# [[apps]]
+# name = "backend"
+# root = "backend"
+# src_dir = "app"
+# spec_dir = "spec"
+#
+# [[apps]]
+# name = "web"
+# root = "website"
+# src_dir = "src"
+# spec_dir = "spec"

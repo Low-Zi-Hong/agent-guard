@@ -1,0 +1,22 @@
+# agent-guard configuration.
+max_file_lines = 600
+max_function_lines = 80
+max_markdown_lines = 250
+enforce_claude_pointer = true
+forbid_md_in_src = true
+spec_mirror_mode = "warn"
+
+[presets]
+repo = "Low-Zi-Hong/agent-guard"
+branch = "main"
+auto_update_on_check = false
+
+[[presets.files]]
+local = ".agents/rules.md"
+remote = ".agents.exm/rules.md"
+
+[[apps]]
+name = "agent-guard"
+root = "."
+src_dir = "src"
+spec_dir = "spec"

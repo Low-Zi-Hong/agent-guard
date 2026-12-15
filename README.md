@@ -1,101 +1,159 @@
 # agent-guard
 
-`agent-guard` is a standalone, cross-platform Rust CLI that keeps repository size budgets from regressing. It enforces three ratchets:
+`agent-guard` is a standalone, cross-platform Rust CLI that scaffolds and enforces the standardized repository architecture. It combines shrink-only size ratchets, architecture policy checks, and versioned preset Markdown synchronization.
 
-| Scope | Default limit | Measurement |
+## Checks
+
+| Check | Enforced by default | Measurement |
 | --- | --- | --- |
-| Source files | 600 lines | Non-blank lines in `.rs`, `.php`, `.ts`, `.tsx`, `.js`, `.jsx`, `.astro`, and `.py` |
-| Functions / methods | 80 lines | Brace tracking for C-like/Rust/PHP/JS/TS/Astro, indentation for Python |
-| Markdown | 150 lines | Total lines in every `.md` file |
+| Size ratchet | Yes | 600 lines per source file, 80 per function, 250 per Markdown file |
+| `CLAUDE.md` pointer | Yes | Must trim to exactly one required line |
+| Pure source directories | Yes | No `.md` files inside `src_dir` |
+| Spec 1:1 mirrors | Warn only | Every primary source file has a mirrored `<spec_dir>/<path>.md` |
+| Managed presets | `--sync` or auto | Pulls newer GitHub preset Markdown files before checks |
 
-The checker walks the repository with `.gitignore` support, ignores common vendored directories, and compares current sizes with a committed `.file-sizes.json` baseline.
+The checker walks the repository with `.gitignore` support, ignores common vendored directories, and compares current sizes with a committed `.file-sizes.json` baseline. All findings are reported before exiting with code `1`.
 
 ## Installation
 
-Build from source:
-
 ```sh
 cargo build --release
-```
-
-Install the binary on your `PATH`:
-
-```sh
 cargo install --path .
 ```
 
-Prebuilt release artifacts are published for `v*` tags:
+Prebuilt artifacts are published for `v*` tags: `agent-guard-windows-x86_64.exe` and `agent-guard-linux-x86_64` (static musl build).
 
-- `agent-guard-windows-x86_64.exe`
-- `agent-guard-linux-x86_64` (static `x86_64-unknown-linux-musl` build)
+## Quick Start
 
-## Commands
+Scaffold a single-app repository (`src/` and `spec/` at the root):
+
+```sh
+agent-guard init
+```
+
+Scaffold multiple sub-applications:
+
+```sh
+agent-guard init --apps backend,web,admin
+```
+
+Existing files are skipped and logged as `skipped (exists)`. Pass `--force` to overwrite scaffold files, then refresh the baseline:
+
+```sh
+agent-guard init --apps backend,web,admin --force
+agent-guard baseline
+```
 
 Running `agent-guard` without a subcommand is the same as `agent-guard check`.
 
-### `agent-guard init`
+## Scaffolded Layout
 
-Set up the repository:
+```text
+.
+├── README.md
+├── AGENTS.md
+├── CLAUDE.md
+├── agent-guard.toml
+├── .agents/
+│   ├── rules.md
+│   ├── handoff.md
+│   ├── skills/
+│   │   ├── .gitkeep
+│   │   └── agent-guard/SKILL.md
+│   └── archive/.gitkeep
+├── .githooks/pre-commit
+├── .file-sizes.json
+├── src/                  # single-app mode
+├── spec/
+└── <app>/                # multi-app mode
+    ├── README.md
+    ├── src/
+    └── spec/
+```
 
-- Creates `.githooks/pre-commit`, which runs `agent-guard check`.
-- Runs `git config core.hooksPath .githooks` when inside a Git repository.
-- Creates `.agents/rules.md` when it does not exist.
-- Creates `.file-sizes.json` when it does not exist.
-
-Existing files are left unchanged.
-
-### `agent-guard check`
-
-Scan the workspace and compare it with `.file-sizes.json`. The command fails with exit code `1` when it finds:
-
-- A new or unlisted source file above 600 non-blank lines.
-- A new or unlisted function or method above 80 lines.
-- A new or unlisted markdown file above 150 lines.
-- A grandfathered cap whose current size exceeds the recorded cap.
-- A stale cap whose file/function was removed or is now within the default limit.
-
-Successful checks print `agent-guard check passed.` and exit `0`.
-
-### `agent-guard baseline`
-
-Snapshot current over-limit entries as shrink-only caps. Existing `generated` entries are preserved. After fixing code, rerun the command to prune resolved caps.
-
-Use the baseline only for intentional legacy debt. New code must stay within the default limits.
+`init` also runs `git config core.hooksPath .githooks` when `.git` exists. The pre-commit hook runs `agent-guard check` and refuses to commit when the binary is missing from `PATH`.
 
 ## Configuration
 
-`agent-guard` reads `.file-sizes.json`:
+### `agent-guard.toml`
+
+```toml
+max_file_lines = 600
+max_function_lines = 80
+max_markdown_lines = 250
+enforce_claude_pointer = true
+forbid_md_in_src = true
+spec_mirror_mode = "warn"
+
+[presets]
+repo = "Low-Zi-Hong/agent-guard"
+branch = "main"
+auto_update_on_check = false
+
+[[presets.files]]
+local = ".agents/rules.md"
+remote = ".agents.exm/rules.md"
+
+[[apps]]
+name = "agent-guard"
+root = "."
+src_dir = "src"
+spec_dir = "spec"
+```
+
+- `spec_mirror_mode`: `"off"`, `"warn"` (default), or `"error"`.
+- Managed preset Markdown starts with `<!-- agent-guard-preset: <name>@<x.y.z> -->` on line 1.
+- `agent-guard update [--dry-run]` replaces missing, invalid, or older local presets.
+- `check --sync` or `auto_update_on_check = true` pulls before checks; offline auto-sync warns and continues.
+- An empty `[[apps]]` list means a single app rooted at `.` with `src/` and `spec/`.
+- When `agent-guard.toml` is absent, `.file-sizes.json` limits apply; when present, its thresholds override them.
+
+### `.file-sizes.json`
 
 ```json
 {
-  "limits": {
-    "maxFileLines": 600,
-    "maxFunctionLines": 80,
-    "maxMarkdownLines": 150
-  },
-  "caps": {
-    "files": {},
-    "functions": {},
-    "markdown": {}
-  },
+  "limits": { "maxFileLines": 600, "maxFunctionLines": 80, "maxMarkdownLines": 250 },
+  "caps": { "files": {}, "functions": {}, "markdown": {} },
   "generated": {}
 }
 ```
 
-- `caps.files`: relative paths allowed to exceed `maxFileLines`.
-- `caps.functions`: `relative/path.rs::name@line` entries allowed to exceed `maxFunctionLines`.
-- `caps.markdown`: markdown paths allowed to exceed `maxMarkdownLines`.
+- `caps.files`: relative paths allowed to exceed the file limit.
+- `caps.functions`: `relative/path.rs::name@line` entries allowed to exceed the function limit.
+- `caps.markdown`: Markdown paths allowed to exceed the doc limit.
 - `generated`: paths excluded from scanning entirely.
 
 All caps are shrink-only. A cap that is no longer necessary must be removed.
+
+## Commands
+
+### `agent-guard count <paths> [--json]`
+
+Measures Markdown, source, and other text files against the effective TOML limits and ratchet caps. `countline` is an alias. Markdown reports total lines; source files report non-blank lines and every detected function; other text files report total and non-blank lines. `--json` emits structured output with `limits`, `files`, and `errors`. It exits `0` when every target is readable, even when a budget is `OVER`.
+
+### `agent-guard check [--sync] [--json]`
+
+Runs the size ratchet and every architecture policy check, reports all findings, and exits `1` when any error remains. Spec-mirror warnings do not fail the run. `--sync` pulls newer presets first; automatic sync failures are warnings, while explicit `--sync` failures fail the check. `--json` emits `passed`, `errors`, `warnings`, and `messages` for agents and scripts.
+
+### `agent-guard update [--dry-run]`
+
+Pulls newer managed preset Markdown files from GitHub. `--dry-run` reports pending changes without writing.
+
+### `agent-guard baseline`
+
+Snapshots current over-limit entries as shrink-only caps. Existing `generated` entries are preserved. Use it only for intentional legacy debt; new code must stay within the default limits.
+
+## Agent Skill
+
+`init` writes `.agents/skills/agent-guard/SKILL.md` when missing. The skill documents `count <paths> --json`, `check --json`, `baseline`, and `update` so agents can discover the workflow without extra code. The same template is kept in `.agents.exm/skills/agent-guard/SKILL.md`.
 
 ## Development
 
 ```sh
 cargo check
 cargo test
-cargo run -- baseline
+cargo build --release
 cargo run -- check
 ```
 
-Keep source files under 600 lines, functions under 80 lines, and markdown files under 150 lines. Update the matching spec in `docs/specs/` when behavior changes.
+Keep source files under 600 lines, functions under 80 lines, and Markdown files at most 250 lines. Every primary source file needs a matching `spec/` mirror. Update the mirror when behavior changes.

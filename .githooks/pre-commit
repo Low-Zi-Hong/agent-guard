@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+if ! command -v agent-guard >/dev/null 2>&1; then
+    echo "agent-guard is not installed; install it before committing." >&2
+    exit 1
+fi
+
+agent-guard check

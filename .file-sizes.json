@@ -1,0 +1,13 @@
+{
+  "limits": {
+    "maxFileLines": 600,
+    "maxFunctionLines": 80,
+    "maxMarkdownLines": 250
+  },
+  "caps": {
+    "files": {},
+    "functions": {},
+    "markdown": {}
+  },
+  "generated": {}
+}

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Compares scanner measurements with configured limits and shrink-only caps, builds baselines, and formats failure reports.
+Compares scanner measurements with configured limits and shrink-only caps, and builds baselines for `agent-guard baseline`.
 
 ## Functions
 
@@ -27,34 +27,22 @@ Compares scanner measurements with configured limits and shrink-only caps, build
   - Report `STALE` when a cap has no matching current entry.
 - **Helper Functions**: None.
 
-### `baseline_from_scan(scan, generated) -> Config`
+### `baseline_from_scan(scan, generated, limits) -> Config`
 
-- **Input Format**: Current measurements and preserved generated map.
-- **Output Format**: `Config` containing default limits and only over-limit caps.
+- **Input Format**: Current measurements, preserved `generated` entries, and the effective limits.
+- **Output Format**: `Config` containing the supplied limits and only over-limit caps.
 - **Brief Process**:
-  - Use `Limits::default`.
-  - Keep file entries above `maxFileLines`.
-  - Keep function entries above `maxFunctionLines`.
-  - Keep markdown entries above `maxMarkdownLines`.
-  - Preserve the supplied generated map.
+  - Keep file entries above `limits.max_file_lines`.
+  - Keep function entries above `limits.max_function_lines`.
+  - Keep markdown entries above `limits.max_markdown_lines`.
+  - Preserve the supplied generated map and limits.
 - **Helper Functions**: `over_limit`.
 
 ### `over_limit(entries, limit) -> BTreeMap<String, usize>`
 
-- **Input Format**: Metric map and hard limit.
-- **Output Format**: New map containing only entries strictly above the limit.
+- **Input Format**: Measured entries and a hard limit.
+- **Output Format**: Entries whose count exceeds the limit.
 - **Brief Process**:
-  - Iterate the map.
-  - Filter counts greater than the limit.
-  - Clone keys and counts into a new map.
+  - Filter by `count > limit`.
+  - Clone keys and copy counts into a new map.
 - **Helper Functions**: None.
-
-### `format_violations(violations) -> String`
-
-- **Input Format**: Slice of violations.
-- **Output Format**: Multi-line report for stderr.
-- **Brief Process**:
-  - Print the violation count.
-  - Render each violation through `Violation::message`.
-  - Append guidance about fixing code versus recording legacy debt.
-- **Helper Functions**: `Violation::message`.

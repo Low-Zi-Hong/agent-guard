@@ -1,3 +1,7 @@
+use std::fmt::Write;
+
+use crate::models::AppConfig;
+
 /// Pre-commit hook installed by `agent-guard init`.
 pub const PRE_COMMIT_HOOK: &str = r#"#!/bin/sh
 set -eu
@@ -10,27 +14,345 @@ fi
 agent-guard check
 "#;
 
-/// Starter rules file installed by `agent-guard init` when missing.
-pub const RULES_TEMPLATE: &str = r#"# Repository Size Rules
+/// Repository rules installed by `agent-guard init`.
+pub const RULES_TEMPLATE: &str = r#"# Repository Rules
 
-This repository enforces size budgets with `agent-guard`.
+All contributors and AI agents must follow these rules. English only.
+
+## 1. Single AI Entry Point
+
+- `AGENTS.md` is the only project entry point.
+- `CLAUDE.md` must contain exactly one line: `Read AGENTS.md and .agents/rules.md before taking any action.`
+- Do not create `.claude/`, `.junie/`, `.cursor/`, or duplicate `AGENT.md` files.
+- Reusable workflows live in `.agents/skills/<skill-name>/SKILL.md`.
+
+## 2. Size Budgets
+
+- Source files: at most 600 lines.
+- Functions and methods: at most 80 lines.
+- Markdown files: at most 250 lines.
+- Existing caps in `.file-sizes.json` are shrink-only; never raise them.
+
+## 3. Mirrored Specs
+
+- Every primary source file needs a mirror: `<src_dir>/<path>.<ext>` -> `<spec_dir>/<path>.md`.
+- Each spec section must include Input Format, Output Format, Brief Process, and Helper Functions.
+- Update the mirror in the same task as the code change.
+
+## 4. Pure Source Directories
+
+- Do not place Markdown files inside source directories.
+- Keep documentation in `README.md`, `AGENTS.md`, `.agents/`, or `spec/`.
+
+## 5. Execution Discipline
+
+- Run `agent-guard check` before finishing any task.
+- Do not delete or rewrite legacy code without explicit approval.
+- Mark obsolete code with `@deprecated` before removal.
+- Stage explicit paths only; never use `git add .`.
+- Commit only when asked and never bypass hooks.
+
+## 6. Handoff Log
+
+- Prepend a new entry to `.agents/handoff.md` and keep the latest three entries.
+"#;
+
+/// Agent skill installed by `agent-guard init`.
+pub const SKILL_TEMPLATE: &str = r#"---
+name: agent-guard
+description: Inspect file and function size budgets, validate repository architecture guards, and synchronize managed preset Markdown files with agent-guard.
+---
+
+# agent-guard
+
+Use this skill when you need to measure repository size budgets or validate architecture guards before finishing a task.
 
 ## Commands
 
-- `agent-guard check` validates the working tree against `.file-sizes.json`.
-- `agent-guard baseline` records current over-limit files as shrink-only caps.
-- `agent-guard init` installs the pre-commit hook and starter configuration.
+### Count lines and functions
 
-## Budgets
+```sh
+agent-guard count <paths> --json
+agent-guard countline <paths> --json
+```
 
-- Source files: at most 600 non-blank lines.
-- Functions and methods: at most 80 lines.
-- Markdown files: at most 150 lines.
+- `count` and `countline` are aliases.
+- Accepts one or more files or directories.
+- Markdown reports total lines against `max_markdown_lines` or its ratchet cap.
+- Source files report non-blank lines against `max_file_lines` or their ratchet cap, plus every detected function against `max_function_lines` or its ratchet cap.
+- Other text files report total and non-blank lines.
+- `--json` prints one structured object with `limits`, `files`, and `errors`.
+- Exit code `0` means every target was readable, even when a budget is `OVER`.
 
-## Working Agreement
+### Validate architecture guards
 
-1. Keep new files, functions, and documents within the budgets.
-2. Never raise a cap; reduce the code until the cap is no longer needed.
-3. Run `agent-guard check` before opening a pull request.
-4. Keep comments, documentation, and commit messages in English.
+```sh
+agent-guard check --json
+```
+
+- `check` is the default command.
+- `--json` prints `{ "passed": bool, "errors": [...], "warnings": [...], "messages": [...] }`.
+- Exit code `1` when `errors` is non-empty, `0` otherwise.
+- `--sync` pulls newer managed presets before checking.
+
+### Refresh the ratchet baseline
+
+```sh
+agent-guard baseline
+```
+
+- Snapshots current over-limit entries as shrink-only caps in `.file-sizes.json`.
+- Use only for intentional legacy debt; never raise an existing cap.
+
+### Pull managed presets
+
+```sh
+agent-guard update
+agent-guard update --dry-run
+```
+
+- Replaces missing, invalid, or older local preset Markdown files from GitHub.
+- `--dry-run` reports pending changes without writing.
+- Presets are configured under `[presets]` in `agent-guard.toml`.
+
+## Workflow
+
+1. Run `agent-guard count <paths> --json` after editing files.
+2. Fix every `OVER` entry or record intentional debt with `agent-guard baseline`.
+3. Run `agent-guard check --json` before finishing.
+4. Parse `errors` and `warnings` directly; do not scrape terminal text.
 "#;
+
+/// Rolling three-entry session handoff template.
+pub const HANDOFF_TEMPLATE: &str = r#"# Session Handoff
+
+Keep the three most recent entries. Prepend new entries at the top.
+
+## [YYYY-MM-DD HH:MM] <Scope> - <Status>
+
+**Changed Files**:
+- `<path>`: <purpose>
+
+**Decisions**:
+- <architectural boundary applied>
+
+**Guard Status**:
+- `agent-guard check`: <pass/fail>; legacy caps reduced: <count>
+
+**Next Step / Traps**:
+- <exact next action and warnings>
+
+## [YYYY-MM-DD HH:MM] <Scope> - <Status>
+
+**Changed Files**:
+- `<path>`: <purpose>
+
+**Decisions**:
+- <architectural boundary applied>
+
+**Guard Status**:
+- `agent-guard check`: <pass/fail>; legacy caps reduced: <count>
+
+**Next Step / Traps**:
+- <exact next action and warnings>
+
+## [YYYY-MM-DD HH:MM] <Scope> - <Status>
+
+**Changed Files**:
+- `<path>`: <purpose>
+
+**Decisions**:
+- <architectural boundary applied>
+
+**Guard Status**:
+- `agent-guard check`: <pass/fail>; legacy caps reduced: <count>
+
+**Next Step / Traps**:
+- <exact next action and warnings>
+"#;
+
+/// Project README generated for the repository root.
+pub fn project_readme_template(project: &str, apps: &[AppConfig]) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "# {project}");
+    out.push_str(
+        "\n<One-paragraph project overview. Replace this placeholder.>\n\n\
+         ## Architecture\n\n\
+         ```text\n\
+         +-------------------+        +-------------------+\n\
+         |     <app>         |  --->  |     <app>         |\n\
+         +-------------------+        +-------------------+\n\
+         ```\n\n\
+         Replace this placeholder with the real service or package boundaries.\n\n\
+         ## Applications\n\n\
+         | App | Root | Source | Spec | README |\n\
+         | --- | --- | --- | --- | --- |\n",
+    );
+    for app in apps {
+        let source = app_path(app, &app.src_dir);
+        let spec = app_path(app, &app.spec_dir);
+        let readme = app_path(app, "README.md");
+        let _ = writeln!(
+            out,
+            "| `{}` | `{}` | `{source}/` | `{spec}/` | `{readme}` |",
+            app.name, app.root
+        );
+    }
+    out.push_str(
+        "\n## Cross-App Development\n\n\
+         1. Install the toolchain for each app listed in its README.\n\
+         2. Copy `.env.example` to `.env` in each app that requires one.\n\
+         3. Start shared dependencies first, then run each app in its own terminal.\n\
+         4. Run `agent-guard check` before opening a pull request.\n\n\
+         ## Environment\n\n\
+         | Variable | App | Purpose |\n\
+         | --- | --- | --- |\n\
+         | `<NAME>` | `<app>` | <purpose> |\n\n\
+         ## Commands\n\n\
+         ```sh\n\
+         agent-guard init --apps backend,web,admin\n\
+         agent-guard count src --json\n\
+         agent-guard check\n\
+         agent-guard check --json\n\
+         agent-guard baseline\n\
+         ```\n\n\
+         ## Verification\n\n\
+         - Run each app's test command.\n\
+         - `agent-guard check` must pass.\n",
+    );
+    out
+}
+
+/// Per-application README generated for every app root.
+pub fn app_readme_template(app: &AppConfig) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "# {}", app.name);
+    out.push_str(
+        "\n## Overview\n\n\
+         <Describe the app responsibilities and boundaries.>\n\n\
+         ## Environment\n\n\
+         ```sh\n\
+         cp .env.example .env\n\
+         ```\n\n\
+         | Variable | Purpose |\n\
+         | --- | --- |\n\
+         | `<NAME>` | <purpose> |\n\n\
+         ## Setup\n\n\
+         ```sh\n\
+         <install command>\n\
+         ```\n\n\
+         ## Run\n\n\
+         ```sh\n\
+         <run command>\n\
+         ```\n\n\
+         ## Test\n\n\
+         ```sh\n\
+         <test command>\n\
+         ```\n\n\
+         ## Notes\n\n",
+    );
+    let _ = writeln!(out, "- Source: `{}/`", app.src_dir);
+    let _ = writeln!(out, "- Spec: `{}/`", app.spec_dir);
+    let _ = writeln!(out, "- Do not place Markdown files in `{}/`.", app.src_dir);
+    out
+}
+
+/// `AGENTS.md` with the AI routing table and forbidden dependency list.
+pub fn agents_template(project: &str, apps: &[AppConfig]) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "# AGENTS.md\n\nSingle entry point for AI agents working in `{project}`.");
+    out.push_str(
+        "\n## Session Loop\n\n\
+         1. Read this file and `.agents/rules.md`.\n\
+         2. Read the latest three entries in `.agents/handoff.md`.\n\
+         3. Find the target app in the routing table and read its spec directory.\n\
+         4. Finish by prepending a handoff entry and running `agent-guard check`.\n\n\
+         ## AI Routing Table\n\n\
+         | App | Root | Source | Spec | README |\n\
+         | --- | --- | --- | --- | --- |\n",
+    );
+    for app in apps {
+        let source = app_path(app, &app.src_dir);
+        let spec = app_path(app, &app.spec_dir);
+        let readme = app_path(app, "README.md");
+        let _ = writeln!(
+            out,
+            "| `{}` | `{}` | `{source}/` | `{spec}/` | `{readme}` |",
+            app.name, app.root
+        );
+    }
+    out.push_str(
+        "\n## Canonical Directory Map\n\n\
+         - `src/` or `<app>/src/`: production source only.\n\
+         - `spec/` or `<app>/spec/`: 1:1 mirrored specs.\n\
+         - `.agents/rules.md`: repository rules.\n\
+         - `.agents/handoff.md`: rolling session log.\n\
+         - `.agents/skills/`: reusable workflows.\n\
+         - `.agents/skills/agent-guard/SKILL.md`: agent-guard workflow for AI agents.\n\
+         - `.agents/archive/`: retired docs.\n\
+         - `agent-guard.toml`: thresholds, checks, and app routing.\n\
+         - `.file-sizes.json`: shrink-only ratchet caps.\n\n\
+         ## Commands\n\n\
+         ```sh\n\
+         cargo build --release\n\
+         agent-guard init --apps backend,web,admin\n\
+         agent-guard count src --json\n\
+         agent-guard check --json\n\
+         agent-guard update\n\
+         agent-guard baseline\n\
+         ```\n\n\
+         ## Forbidden Dependencies\n\n\
+         - No new package, framework, database, or service without explicit human approval.\n\
+         - No duplicate AI configuration directories or files.\n\
+         - No Markdown files inside source directories.\n\
+         - No raised ratchet caps.\n\n\
+         ## Working Rules\n\n\
+         - English only in code, comments, docs, and generated templates.\n\
+         - Keep every source file under 600 lines and every function under 80 lines.\n\
+         - Keep every Markdown file under 250 lines.\n\
+         - Update the mirrored spec when behavior changes.\n\
+         - Stage explicit paths only; never use `git add .`.\n\
+         - Commit only when asked and never bypass hooks.\n",
+    );
+    out
+}
+
+/// `agent-guard.toml` with thresholds, checks, and app routing.
+pub fn agent_config_template(apps: &[AppConfig]) -> String {
+    let mut out = String::from(
+        "# agent-guard configuration.\n\
+         max_file_lines = 600\n\
+         max_function_lines = 80\n\
+         max_markdown_lines = 250\n\
+         enforce_claude_pointer = true\n\
+         forbid_md_in_src = true\n\
+         spec_mirror_mode = \"warn\"\n\
+         \n\
+         [presets]\n\
+         repo = \"Low-Zi-Hong/agent-guard\"\n\
+         branch = \"main\"\n\
+         auto_update_on_check = false\n\
+         \n\
+         [[presets.files]]\n\
+         local = \".agents/rules.md\"\n\
+         remote = \".agents.exm/rules.md\"\n",
+    );
+    for app in apps {
+        let _ = writeln!(
+            out,
+            "\n[[apps]]\nname = {:?}\nroot = {:?}\nsrc_dir = {:?}\nspec_dir = {:?}",
+            app.name, app.root, app.src_dir, app.spec_dir
+        );
+    }
+    out
+}
+
+fn app_path(app: &AppConfig, child: &str) -> String {
+    if app.root == "." {
+        child.to_string()
+    } else if child.is_empty() {
+        app.root.clone()
+    } else {
+        format!("{}/{}", app.root, child)
+    }
+}

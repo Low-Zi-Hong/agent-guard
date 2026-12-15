@@ -5,6 +5,14 @@ use std::path::Path;
 use ignore::{DirEntry, WalkBuilder};
 
 const SOURCE_EXTENSIONS: &[&str] = &["rs", "php", "ts", "tsx", "js", "jsx", "astro", "py"];
+
+/// Return true when an extension belongs to a supported source language.
+pub fn is_source_extension(extension: &str) -> bool {
+    SOURCE_EXTENSIONS
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+}
+
 const SKIPPED_DIRS: &[&str] = &[
     ".git",
     "node_modules",
@@ -24,6 +32,31 @@ pub struct ScanResult {
     pub files: BTreeMap<String, usize>,
     pub functions: BTreeMap<String, usize>,
     pub markdown: BTreeMap<String, usize>,
+}
+
+/// One detected function with its 1-based start line and line span.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionSpan {
+    pub name: String,
+    pub start_line: usize,
+    pub lines: usize,
+}
+
+/// Detect every function in one source file.
+pub fn function_spans(extension: &str, content: &str) -> Vec<FunctionSpan> {
+    let lines: Vec<&str> = content.lines().collect();
+    function_spans_from_lines(extension, &lines)
+}
+
+fn function_spans_from_lines(extension: &str, lines: &[&str]) -> Vec<FunctionSpan> {
+    let cleaned = clean_lines(lines, extension == "rs");
+    let mut spans = Vec::new();
+    if extension == "py" {
+        collect_python_spans(&cleaned, &mut spans);
+    } else {
+        collect_brace_spans(&cleaned, extension, &mut spans);
+    }
+    spans
 }
 
 /// Walk the workspace while honoring `.gitignore`, then measure tracked files.
@@ -68,7 +101,8 @@ pub fn scan_workspace(
     scan
 }
 
-fn keep_entry(entry: &DirEntry) -> bool {
+/// Return true when a walker entry should be visited.
+pub fn keep_entry(entry: &DirEntry) -> bool {
     let is_directory = entry.file_type().is_some_and(|kind| kind.is_dir());
     if !is_directory {
         return true;
@@ -95,7 +129,7 @@ fn file_extension(relative: &str) -> Option<String> {
         .extension()?
         .to_str()?
         .to_ascii_lowercase();
-    if extension == "md" || SOURCE_EXTENSIONS.contains(&extension.as_str()) {
+    if extension == "md" || is_source_extension(&extension) {
         Some(extension)
     } else {
         None
@@ -111,55 +145,43 @@ fn scan_file(relative: &str, extension: &str, content: &str, scan: &mut ScanResu
 
     let non_blank = lines.iter().filter(|line| !line.trim().is_empty()).count();
     scan.files.insert(relative.to_string(), non_blank);
-    if extension == "py" {
-        scan_python_functions(relative, &lines, &mut scan.functions);
-    } else {
-        scan_brace_functions(relative, extension, &lines, &mut scan.functions);
+    for span in function_spans_from_lines(extension, &lines) {
+        scan.functions.insert(
+            format!("{relative}::{}@{}", span.name, span.start_line),
+            span.lines,
+        );
     }
 }
 
-fn scan_brace_functions(
-    relative: &str,
-    extension: &str,
-    lines: &[&str],
-    functions: &mut BTreeMap<String, usize>,
-) {
-    let cleaned = clean_lines(lines, extension == "rs");
+fn collect_brace_spans(cleaned: &[String], extension: &str, spans: &mut Vec<FunctionSpan>) {
     for (index, line) in cleaned.iter().enumerate() {
         let Some(name) = function_name(line, extension) else {
             continue;
         };
-        if let Some(end) = brace_span(&cleaned, index) {
-            insert_function(functions, relative, &name, index, end);
+        if let Some(end) = brace_span(cleaned, index) {
+            push_span(spans, name, index, end);
         }
     }
 }
 
-fn scan_python_functions(
-    relative: &str,
-    lines: &[&str],
-    functions: &mut BTreeMap<String, usize>,
-) {
-    let cleaned = clean_lines(lines, false);
+fn collect_python_spans(cleaned: &[String], spans: &mut Vec<FunctionSpan>) {
     for (index, line) in cleaned.iter().enumerate() {
         let Some(name) = keyword_name(line, "def") else {
             continue;
         };
-        let end = python_body_end(&cleaned, index, indentation(line));
-        insert_function(functions, relative, &name, index, end);
+        let end = python_body_end(cleaned, index, indentation(line));
+        push_span(spans, name, index, end);
     }
 }
 
-fn insert_function(
-    functions: &mut BTreeMap<String, usize>,
-    relative: &str,
-    name: &str,
-    start: usize,
-    end: usize,
-) {
-    let length = end.saturating_sub(start);
-    if length > 0 {
-        functions.insert(format!("{relative}::{name}@{}", start + 1), length);
+fn push_span(spans: &mut Vec<FunctionSpan>, name: String, start: usize, end: usize) {
+    let lines = end.saturating_sub(start);
+    if lines > 0 {
+        spans.push(FunctionSpan {
+            name,
+            start_line: start + 1,
+            lines,
+        });
     }
 }
 
