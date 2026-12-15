@@ -203,3 +203,9 @@ cargo run -- check
 ```
 
 Keep source files under 600 lines, functions under 80 lines, and Markdown files at most 250 lines. Every primary source file needs a matching `spec/` mirror. Update the mirror when behavior changes.
+
+## Proven Impact (A/B Benchmark)
+
+In a controlled A/B test building the same multi-feature web module, `agent-guard` delivered **full 1:1 spec coverage, modular file decomposition, and clean handoff logs** while reducing cumulative input tokens by **~8.7%** compared to an unconstrained agent.
+
+See [BENCHMARK.md](BENCHMARK.md) for the full metrics and trace analysis.
