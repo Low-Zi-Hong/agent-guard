@@ -83,8 +83,11 @@ fn compare(
 }
 
 /// Build a fresh baseline from the current scan, ignoring everything within limits.
-pub fn baseline_from_scan(scan: &ScanResult, generated: BTreeMap<String, Value>) -> Config {
-    let limits = Limits::default();
+pub fn baseline_from_scan(
+    scan: &ScanResult,
+    generated: BTreeMap<String, Value>,
+    limits: Limits,
+) -> Config {
     let caps = Caps {
         files: over_limit(&scan.files, limits.max_file_lines),
         functions: over_limit(&scan.functions, limits.max_function_lines),
@@ -103,21 +106,4 @@ fn over_limit(entries: &BTreeMap<String, usize>, limit: usize) -> BTreeMap<Strin
         .filter(|(_, count)| **count > limit)
         .map(|(key, count)| (key.clone(), *count))
         .collect()
-}
-
-/// Render a complete failure report for stderr.
-pub fn format_violations(violations: &[Violation]) -> String {
-    let mut lines = Vec::with_capacity(violations.len() + 2);
-    lines.push(format!(
-        "agent-guard check failed with {} violation(s):",
-        violations.len()
-    ));
-    for violation in violations {
-        lines.push(format!("  - {}", violation.message()));
-    }
-    lines.push(
-        "Fix oversized entries. Use `agent-guard baseline` only to record intentional legacy debt."
-            .to_string(),
-    );
-    lines.join("\n")
 }

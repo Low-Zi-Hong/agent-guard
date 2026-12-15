@@ -1,0 +1,134 @@
+# src/init.rs
+
+## Purpose
+
+Scaffolds the standardized repository architecture, installs the pre-commit hook, configures Git hooks, and writes the initial ratchet baseline.
+
+## Types
+
+### `InitOptions`
+
+- **Input Format**: Parsed `--apps` names and `--force`.
+- **Output Format**: Options consumed by `run`.
+- **Brief Process**:
+  - Store the requested app names.
+  - Store whether existing files may be overwritten.
+- **Helper Functions**: None.
+
+## Functions
+
+### `run(options) -> Result<(), String>`
+
+- **Input Format**: `InitOptions` and the current working directory.
+- **Output Format**: `Ok(())` after scaffolding, or a readable error string.
+- **Brief Process**:
+  - Resolve the project name and app layouts.
+  - Scaffold governance files and app directories.
+  - Configure Git hooks when `.git` exists.
+  - Initialize `.file-sizes.json` and print every path log line.
+- **Helper Functions**: `project_name`, `build_apps`, `scaffold_governance`, `scaffold_apps`, `configure_git_hooks`, `initialize_baseline`.
+
+### `project_name(root) -> String`
+
+- **Input Format**: Workspace root path.
+- **Output Format**: Final directory name, or `app` when unavailable.
+- **Brief Process**:
+  - Read the final path component.
+  - Fall back to `app` for empty or non-UTF-8 names.
+- **Helper Functions**: None.
+
+### `build_apps(names, project) -> Result<Vec<AppConfig>, String>`
+
+- **Input Format**: Requested app names and the project name.
+- **Output Format**: Resolved single-app or multi-app layouts.
+- **Brief Process**:
+  - Use one root app when no names were supplied.
+  - Validate each name and drop duplicates.
+  - Build `AppConfig::named` entries rooted at the app name.
+- **Helper Functions**: `valid_app_name`, `AppConfig::single`, `AppConfig::named`.
+
+### `valid_app_name(name) -> bool`
+
+- **Input Format**: One candidate app directory name.
+- **Output Format**: `true` when the name is a safe relative directory.
+- **Brief Process**:
+  - Reject empty names, `.`, `..`, and names starting with `.`.
+  - Reject forward and backward path separators.
+- **Helper Functions**: None.
+
+### `scaffold_governance(root, project, apps, force, log)`
+
+- **Input Format**: Workspace root, project name, app list, force flag, and log buffer.
+- **Output Format**: Writes or skips root governance files.
+- **Brief Process**:
+  - Write `README.md`, `AGENTS.md`, `CLAUDE.md`, and `agent-guard.toml`.
+  - Write `.agents/rules.md`, `.agents/handoff.md`, and both `.gitkeep` files.
+  - Create `.agents/skills/agent-guard/SKILL.md` when missing, regardless of `--force`.
+  - Write `.githooks/pre-commit` and mark it executable.
+- **Helper Functions**: `write`, `mark_executable`, template builders.
+
+### `scaffold_apps(root, apps, force, log)`
+
+- **Input Format**: Workspace root, app list, force flag, and log buffer.
+- **Output Format**: Creates each app's source and spec directories.
+- **Brief Process**:
+  - Ensure `<src_dir>/` and `<spec_dir>/` exist.
+  - Write `<spec_dir>/.gitkeep`.
+  - Write `<app>/README.md` for named apps; the root app uses the project README.
+- **Helper Functions**: `ensure_dir`, `write`, `relative_path`, `AppConfig::readme_path`, `app_readme_template`.
+
+### `ensure_dir(root, path, log)`
+
+- **Input Format**: Workspace root, target directory, and log buffer.
+- **Output Format**: Creates the directory or records a skip.
+- **Brief Process**:
+  - Return early when the directory already exists.
+  - Create parent directories and log `created` or `skipped (exists)`.
+- **Helper Functions**: `relative_path`.
+
+### `write(root, relative, contents, force, log)`
+
+- **Input Format**: Workspace root, relative path, contents, force flag, and log buffer.
+- **Output Format**: Creates or overwrites a file, or records a skip.
+- **Brief Process**:
+  - Skip existing files unless `force` is set.
+  - Create parent directories, write the contents, and log the outcome.
+- **Helper Functions**: None.
+
+### `relative_path(root, path) -> String`
+
+- **Input Format**: Workspace root and an absolute or joined path.
+- **Output Format**: Forward-slash relative path.
+- **Brief Process**:
+  - Strip the workspace prefix when possible.
+  - Replace backslashes with forward slashes.
+- **Helper Functions**: None.
+
+### `configure_git_hooks(root, log)`
+
+- **Input Format**: Workspace root and log buffer.
+- **Output Format**: Updates `core.hooksPath` when `.git` exists.
+- **Brief Process**:
+  - Skip when `.git` is absent.
+  - Run `git config core.hooksPath .githooks`.
+  - Log success or a manual-command warning.
+- **Helper Functions**: None.
+
+### `initialize_baseline(root, force, log)`
+
+- **Input Format**: Workspace root, force flag, and log buffer.
+- **Output Format**: Writes `.file-sizes.json` or records a skip.
+- **Brief Process**:
+  - Skip an existing baseline unless `force` is set.
+  - Preserve `generated` entries and choose effective limits.
+  - Scan, keep only over-limit entries, save, and log cap counts.
+- **Helper Functions**: `AgentGuardConfig::load_or_default`, `Config::load`, `scan_workspace`, `baseline_from_scan`, `Config::save`.
+
+### `mark_executable(path)`
+
+- **Input Format**: Path to the pre-commit hook.
+- **Output Format**: `Ok(())` after permissions are updated.
+- **Brief Process**:
+  - On Unix, add execute bits to the existing mode.
+  - On non-Unix platforms, do nothing.
+- **Helper Functions**: None.
