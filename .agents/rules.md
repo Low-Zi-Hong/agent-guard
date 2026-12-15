@@ -1,4 +1,4 @@
-<!-- agent-guard-preset: rules.md@0.0.1 -->
+<!-- agent-guard-preset: rules.md@0.1.0 -->
 
 # Repository Rules
 
@@ -40,3 +40,7 @@ All contributors and AI agents must follow these rules. English only.
 ## 6. Handoff Log
 
 - Prepend a new entry to `.agents/handoff.md` and keep the latest three entries.
+
+## 7. commit
+
+- For only this repository do not do any commit to git or github. Just remind user to commit instead commit it.

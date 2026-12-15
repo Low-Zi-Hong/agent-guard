@@ -9,6 +9,7 @@ Keep the three most recent entries. Prepend new entries at the top.
 - `install.sh`: added the Linux/macOS installer with OS/arch detection, curl/wget fallback, PATH guidance, and executable install.
 - `install.ps1`: added the Windows installer with user PATH persistence and current-session PATH update.
 - `README.md`: rewrote for public users with install commands, a three-line AI prompt, CLI reference, and configuration.
+- `.agents.exm/rules.md`, `.agents.exm/init.md`: bumped preset headers from `0.0.1` to `0.1.0`.
 - `.gitignore`: ignored root-level `session-*.md` transcripts.
 - `session-ce8f82cd-88ec-4fb4-aa89-ed82e1b91a3c.md`: removed the tracked 11,317-line transcript (approved).
 - `.file-sizes.json`: restored to empty caps after the self-check baseline run.
