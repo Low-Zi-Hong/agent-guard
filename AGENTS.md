@@ -12,6 +12,35 @@ Single entry point for AI agents working in `agent-guard`. All contributors must
 6. **Execution discipline**: Get approval before deleting files or altering schemas. Verify with build, test, and check.
 7. **Handoff log**: Prepend one entry to `.agents/handoff.md` per session and keep the latest three.
 
+## Just-In-Time Spec Loading (Save Tokens — Do NOT Bulk-Read `spec/`)
+
+Never scan or read the entire `spec/` directory upfront. Load mirrored specs strictly on demand using 1-to-1 path mapping (`<app>/src/<path>.<ext>` -> `<app>/spec/<path>.md`):
+
+1. **Before Modifying a File**: Read ONLY its mirrored `<app>/spec/<path>.md` first to check existing contracts, then open the source file.
+2. **Before Calling/Importing Another Module**: Read ONLY that module's `<app>/spec/<path>.md` (`In / Out / Flow`). Do **NOT** read the raw source file of a dependency unless its spec is missing or broken.
+3. **Directory Map Routing**: Use the Repository Map below to locate the right module first—never grep or read unrelated directories.
+
+## Repository Map
+
+| Path | Responsibility |
+| :--- | :--- |
+| `src/main.rs` | CLI entrypoint, subcommand dispatch, and check report rendering (`spec/main.md`) |
+| `src/models.rs` | JSON/TOML configuration, limits, findings, and app routing (`spec/models.md`) |
+| `src/init.rs` | Governance scaffolding, Git hooks, skill, and baseline setup (`spec/init.md`) |
+| `src/templates.rs` | English starter templates and template builders (`spec/templates.md`) |
+| `src/presets.rs` | Managed preset version comparison and GitHub synchronization (`spec/presets.md`) |
+| `src/count.rs` | File, function, and Markdown budget counter (`spec/count.md`) |
+| `src/scanner.rs` | Ignore-aware workspace walker and line/function counters (`spec/scanner.md`) |
+| `src/checks.rs` | Pointer, pure-source, and spec-mirror policy checks (`spec/checks.md`) |
+| `src/ratchet.rs` | Baseline construction and shrink-only violation evaluation (`spec/ratchet.md`) |
+| `spec/` | 1:1 mirrored specs for `src/`; load on demand only |
+| `tests/` | End-to-end CLI tests (excluded from spec mirrors) |
+| `agent-guard.toml` | Thresholds, policy flags, presets, and app routing |
+| `.file-sizes.json` | Shrink-only ratchet caps |
+| `.agents/rules.md` | Universal engineering, size-ratchet, and workflow rules |
+| `.agents/handoff.md` | Dual-track architectural decisions and rolling session handoff log |
+| `.github/workflows/release.yml` | Tag-driven release builds |
+
 ## AI Routing Table
 
 | App | Root | Source | Spec | README |
@@ -21,27 +50,6 @@ Single entry point for AI agents working in `agent-guard`. All contributors must
 ## Project Overview
 
 `agent-guard` is a Rust CLI that scaffolds and enforces the standardized repository architecture. `init` writes governance files, app directories, hooks, a skill, and a baseline. `count` measures file and function budgets with text or JSON output. `check` runs the size ratchet plus the `CLAUDE.md` pointer, pure-source, and spec-mirror checks, with optional JSON output. `update` pulls newer managed preset Markdown files from GitHub.
-
-## Layout
-
-| Path | Purpose |
-| --- | --- |
-| `src/main.rs` | CLI entrypoint and subcommand dispatch |
-| `src/init.rs` | Scaffolding, hooks, skill, and baseline setup |
-| `src/count.rs` | File, function, and Markdown budget counter |
-| `src/checks.rs` | Pointer, pure-source, and spec-mirror policy checks |
-| `src/models.rs` | JSON and TOML configuration models |
-| `src/presets.rs` | Preset Markdown version comparison and GitHub pulling |
-| `src/scanner.rs` | Ignore-aware walker and line/function counters |
-| `src/ratchet.rs` | Baseline construction and violation evaluation |
-| `src/templates.rs` | English starter templates |
-| `tests/` | End-to-end CLI tests (excluded from spec mirrors) |
-| `agent-guard.toml` | Thresholds, policy flags, presets, and app routing |
-| `.file-sizes.json` | Shrink-only ratchet caps |
-| `spec/` | 1:1 mirrored specs for `src/` |
-| `.agents/rules.md` | Canonical repository rules |
-| `.agents/handoff.md` | Rolling session log |
-| `.github/workflows/release.yml` | Tag-driven release builds |
 
 ## Commands
 

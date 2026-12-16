@@ -206,6 +206,7 @@ Keep source files under 600 lines, functions under 80 lines, and Markdown files 
 
 ## Proven Impact (A/B Benchmark)
 
-In a controlled A/B test building the same multi-feature web module, `agent-guard` delivered **full 1:1 spec coverage, modular file decomposition, and clean handoff logs** while reducing cumulative input tokens by **~8.7%** compared to an unconstrained agent.
+In controlled A/B evaluations across both brownfield and greenfield projects, `agent-guard` consistently enforced **modular file architecture, 1:1 `spec/` documentation, and transparent session handoffs**—while reducing cumulative input tokens by **~8.7%** on existing codebases and cutting greenfield wall-clock time by **46%**.
 
-See [BENCHMARK.md](BENCHMARK.md) for the full metrics and trace analysis.
+- **Summary & Trace Analysis**: [BENCHMARK.md](BENCHMARK.md)
+- **Full Raw Repos & Session Transcripts**: [LoZHong/agent-guard-b](https://github.com/LoZHong/agent-guard-b)
