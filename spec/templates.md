@@ -73,11 +73,31 @@ Stores English templates and template builders written by `agent-guard init`.
 ### `agents_template(project, apps) -> String`
 
 - **Input Format**: Project name and resolved app list.
-- **Output Format**: Root `AGENTS.md` content with the AI routing table.
+- **Output Format**: Root `AGENTS.md` content with just-in-time spec loading and the repository map.
 - **Brief Process**:
+  - Render the Just-In-Time Spec Loading rules and Repository Map near the top.
   - Document the session loop and per-app routing table.
-  - List the canonical directory map and commands.
-  - List forbidden dependencies and working rules.
+  - List commands, forbidden dependencies, and working rules.
+- **Helper Functions**: `app_path`, `push_jit_spec_loading`, `push_repository_map`.
+
+### `push_jit_spec_loading(out)`
+
+- **Input Format**: Mutable `AGENTS.md` buffer.
+- **Output Format**: Appends the Just-In-Time Spec Loading section.
+- **Brief Process**:
+  - Forbid bulk-reading the `spec/` directory.
+  - State the 1-to-1 source-to-spec path mapping.
+  - List the modify, dependency, and directory-routing rules.
+- **Helper Functions**: None.
+
+### `push_repository_map(out, apps)`
+
+- **Input Format**: Mutable `AGENTS.md` buffer and resolved app list.
+- **Output Format**: Appends the Repository Map table.
+- **Brief Process**:
+  - Write the required source, rules, and handoff rows.
+  - Add one source row per app with its mirrored spec directory.
+  - Keep one responsibility per path.
 - **Helper Functions**: `app_path`.
 
 ### `agent_config_template(apps) -> String`

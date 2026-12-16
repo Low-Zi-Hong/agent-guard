@@ -257,15 +257,20 @@ pub fn app_readme_template(app: &AppConfig) -> String {
     out
 }
 
-/// `AGENTS.md` with the AI routing table and forbidden dependency list.
+/// `AGENTS.md` with just-in-time spec loading, the repository map, and the AI routing table.
 pub fn agents_template(project: &str, apps: &[AppConfig]) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "# AGENTS.md\n\nSingle entry point for AI agents working in `{project}`.");
+    let _ = writeln!(
+        out,
+        "# AGENTS.md\n\nSingle entry point for AI agents working in `{project}`."
+    );
+    push_jit_spec_loading(&mut out);
+    push_repository_map(&mut out, apps);
     out.push_str(
         "\n## Session Loop\n\n\
          1. Read this file and `.agents/rules.md`.\n\
          2. Read the latest three entries in `.agents/handoff.md`.\n\
-         3. Find the target app in the routing table and read its spec directory.\n\
+         3. Load only the target spec through the Repository Map; never bulk-read `spec/`.\n\
          4. Finish by prepending a handoff entry and running `agent-guard check`.\n\n\
          ## AI Routing Table\n\n\
          | App | Root | Source | Spec | README |\n\
@@ -282,17 +287,7 @@ pub fn agents_template(project: &str, apps: &[AppConfig]) -> String {
         );
     }
     out.push_str(
-        "\n## Canonical Directory Map\n\n\
-         - `src/` or `<app>/src/`: production source only.\n\
-         - `spec/` or `<app>/spec/`: 1:1 mirrored specs.\n\
-         - `.agents/rules.md`: repository rules.\n\
-         - `.agents/handoff.md`: rolling session log.\n\
-         - `.agents/skills/`: reusable workflows.\n\
-         - `.agents/skills/agent-guard/SKILL.md`: agent-guard workflow for AI agents.\n\
-         - `.agents/archive/`: retired docs.\n\
-         - `agent-guard.toml`: thresholds, checks, and app routing.\n\
-         - `.file-sizes.json`: shrink-only ratchet caps.\n\n\
-         ## Commands\n\n\
+        "\n## Commands\n\n\
          ```sh\n\
          cargo build --release\n\
          agent-guard init --apps backend,web,admin\n\
@@ -315,6 +310,39 @@ pub fn agents_template(project: &str, apps: &[AppConfig]) -> String {
          - Commit only when asked and never bypass hooks.\n",
     );
     out
+}
+
+fn push_jit_spec_loading(out: &mut String) {
+    out.push_str(
+        "\n## Just-In-Time Spec Loading (Save Tokens — Do NOT Bulk-Read `spec/`)\n\n\
+         Never scan or read the entire `spec/` directory upfront. Load mirrored specs strictly on demand using 1-to-1 path mapping (`<app>/src/<path>.<ext>` -> `<app>/spec/<path>.md`):\n\n\
+         1. **Before Modifying a File**: Read ONLY its mirrored `<app>/spec/<path>.md` first to check existing contracts, then open the source file.\n\
+         2. **Before Calling/Importing Another Module**: Read ONLY that module's `<app>/spec/<path>.md` (`In / Out / Flow`). Do **NOT** read the raw source file of a dependency unless its spec is missing or broken.\n\
+         3. **Directory Map Routing**: Use the Repository Map below to locate the right module first—never grep or read unrelated directories.\n",
+    );
+}
+
+fn push_repository_map(out: &mut String, apps: &[AppConfig]) {
+    out.push_str(
+        "\n## Repository Map\n\n\
+         | Path | Responsibility |\n\
+         | :--- | :--- |\n\
+         | `<app>/src/` | Primary application source code (1:1 mirrored in `<app>/spec/`) |\n\
+         | `.agents/rules.md` | Universal engineering, size-ratchet, and workflow rules |\n\
+         | `.agents/handoff.md` | Dual-track architectural decisions and rolling session handoff log |\n\
+         | `.agents/skills/` | Reusable AI workflows, including the `agent-guard` skill |\n\
+         | `agent-guard.toml` | Thresholds, policy flags, and app routing |\n\
+         | `.file-sizes.json` | Shrink-only ratchet caps |\n",
+    );
+    for app in apps {
+        let source = app_path(app, &app.src_dir);
+        let spec = app_path(app, &app.spec_dir);
+        let _ = writeln!(
+            out,
+            "| `{source}/` | Application source for `{}` (1:1 mirrored in `{spec}/`) |",
+            app.name
+        );
+    }
 }
 
 /// `agent-guard.toml` with thresholds, checks, and app routing.

@@ -1,4 +1,4 @@
-<!-- agent-guard-preset: rules.md@0.1.0 -->
+<!-- agent-guard-preset: rules.md@0.1.1 -->
 
 # Repository Rules
 

@@ -210,6 +210,36 @@ fn init_scaffolds_a_single_app_repository() {
 }
 
 #[test]
+fn init_agents_md_includes_jit_spec_loading_and_repository_map() {
+    let repo = TestRepo::new();
+    assert_passes(&repo.run(&["init"]));
+    let agents = fs::read_to_string(repo.path("AGENTS.md")).expect("cannot read AGENTS.md");
+    assert_contains(
+        &agents,
+        "## Just-In-Time Spec Loading (Save Tokens — Do NOT Bulk-Read `spec/`)",
+    );
+    assert_contains(
+        &agents,
+        "Never scan or read the entire `spec/` directory upfront.",
+    );
+    assert_contains(&agents, "## Repository Map");
+    assert_contains(&agents, "| Path | Responsibility |");
+    assert_contains(
+        &agents,
+        "| `.agents/rules.md` | Universal engineering, size-ratchet, and workflow rules |",
+    );
+    assert_contains(
+        &agents,
+        "| `.agents/handoff.md` | Dual-track architectural decisions and rolling session handoff log |",
+    );
+    assert_contains(&agents, "| `src/` | Application source for");
+    assert!(
+        agents.lines().count() < 100,
+        "generated AGENTS.md must stay well under 100 lines"
+    );
+}
+
+#[test]
 fn init_skips_existing_files_without_force() {
     let repo = TestRepo::new();
     assert_passes(&repo.run(&["init"]));
@@ -251,6 +281,15 @@ fn init_apps_builds_each_sub_application() {
     let config = fs::read_to_string(repo.path("agent-guard.toml")).expect("cannot read config");
     assert_contains(&config, "name = \"backend\"");
     assert_contains(&config, "name = \"web\"");
+    let agents = fs::read_to_string(repo.path("AGENTS.md")).expect("cannot read AGENTS.md");
+    assert_contains(
+        &agents,
+        "| `backend/src/` | Application source for `backend` (1:1 mirrored in `backend/spec/`) |",
+    );
+    assert_contains(
+        &agents,
+        "| `web/src/` | Application source for `web` (1:1 mirrored in `web/spec/`) |",
+    );
 }
 
 #[test]
