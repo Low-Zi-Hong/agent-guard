@@ -9,10 +9,10 @@ Compares scanner measurements with configured limits and shrink-only caps, detec
 ### `CapRaise`
 
 - **Input Format**: A previous and current cap for one file, function, or Markdown key.
-- **Output Format**: Serializable raise record plus a terse `ratchet_raise` finding.
+- **Output Format**: Serializable raise record plus a terse `cap_raised` finding.
 - **Brief Process**:
   - Store the metric scope, cap key, previous cap, and current cap.
-  - Render `FAIL .file-sizes.json:1 ratchet_raise <new>/<old> → cap raised for <key>; revert or obtain owner approval`.
+  - Render `FAIL .file-sizes.json:1 cap_raised <new>/<old> → cap raised for <key>; revert or obtain owner approval`.
   - Render a compact `<key> (<old> → <new>)` detail for baseline refusal errors.
 - **Helper Functions**: `CapRaise::finding`, `CapRaise::detail`, `CapRaise::refusal_detail`, `scope_name`.
 

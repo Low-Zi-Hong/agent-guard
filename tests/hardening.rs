@@ -1,4 +1,4 @@
-//! Regression tests for shrink-only cap enforcement and `--base` checks.
+//! Regression tests for shrink-only caps, `--base` checks, and hardening guards.
 
 use std::fs;
 use std::path::PathBuf;
@@ -125,6 +125,13 @@ fn legacy_repo(lines: usize, cap: usize) -> TestRepo {
     repo
 }
 
+fn clean_repo() -> TestRepo {
+    let repo = TestRepo::new();
+    repo.write("CLAUDE.md", &format!("{POINTER}\n"));
+    repo.write(".file-sizes.json", LIMITS_JSON);
+    repo
+}
+
 #[test]
 fn manual_cap_raise_is_rejected_against_head() {
     let repo = legacy_repo(700, 700);
@@ -135,7 +142,7 @@ fn manual_cap_raise_is_rejected_against_head() {
     assert_eq!(stdout(&output), "");
     assert_eq!(
         stderr(&output),
-        "FAIL .file-sizes.json:1 ratchet_raise 701/700 → cap raised for src/legacy.js; revert or obtain owner approval\n"
+        "FAIL .file-sizes.json:1 cap_raised 701/700 → cap raised for src/legacy.js; revert or obtain owner approval\n"
     );
 }
 
@@ -147,14 +154,18 @@ fn manual_cap_raise_is_rejected_against_explicit_base() {
 
     let clean = repo.run(&["check"]);
     assert!(clean.status.success(), "stderr:\n{}", stderr(&clean));
-    assert_eq!(stdout(&clean), "OK (0 files checked; use --all in CI)\n");
+    assert_eq!(stdout(&clean), "OK\n");
+    assert_eq!(
+        stderr(&clean),
+        "INFO 0 files checked; use --all in CI\n"
+    );
 
     let output = repo.run(&["check", "--base", "HEAD~1"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(stdout(&output), "");
     assert_eq!(
         stderr(&output),
-        "FAIL .file-sizes.json:1 ratchet_raise 701/700 → cap raised for src/legacy.js; revert or obtain owner approval\n"
+        "FAIL .file-sizes.json:1 cap_raised 701/700 → cap raised for src/legacy.js; revert or obtain owner approval\n"
     );
 }
 
@@ -218,11 +229,11 @@ fn clean_checkout_reports_zero_checked_files() {
         "stderr:\n{}",
         stderr(&incremental)
     );
+    assert_eq!(stdout(&incremental), "OK\n");
     assert_eq!(
-        stdout(&incremental),
-        "OK (0 files checked; use --all in CI)\n"
+        stderr(&incremental),
+        "INFO 0 files checked; use --all in CI\n"
     );
-    assert_eq!(stderr(&incremental), "");
 
     let full = repo.run(&["check", "--all"]);
     assert!(full.status.success(), "stderr:\n{}", stderr(&full));
@@ -247,7 +258,11 @@ fn base_ref_catches_committed_long_function() {
 
     let clean = repo.run(&["check"]);
     assert!(clean.status.success(), "stderr:\n{}", stderr(&clean));
-    assert_eq!(stdout(&clean), "OK (0 files checked; use --all in CI)\n");
+    assert_eq!(stdout(&clean), "OK\n");
+    assert_eq!(
+        stderr(&clean),
+        "INFO 0 files checked; use --all in CI\n"
+    );
 
     let output = repo.run(&["check", "--base", "HEAD~1"]);
     assert_eq!(output.status.code(), Some(1));
@@ -256,4 +271,177 @@ fn base_ref_catches_committed_long_function() {
         stderr(&output),
         "FAIL src/lib.js:1 fn_lines 120/80 → extract helper functions; do not collapse lines\n"
     );
+}
+
+#[test]
+fn modern_js_and_ts_extensions_get_full_checks() {
+    for extension in ["mjs", "cjs", "mts"] {
+        let repo = clean_repo();
+        let mut source = String::from("function big() {\n");
+        for index in 0..98 {
+            source.push_str(&format!("  value += {index};\n"));
+        }
+        source.push_str("}\n");
+        source.push_str(&"value += 1;\n".repeat(600));
+        repo.write(&format!("src/module.{extension}"), &source);
+
+        let output = repo.run(&["check", "--all"]);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "missing failure for .{extension}: {}",
+            stderr(&output)
+        );
+        assert_eq!(stdout(&output), "");
+        assert_eq!(
+            stderr(&output),
+            format!(
+                "FAIL src/module.{extension}:1 file_lines 700/600 → split into focused modules; do not minify\n\
+                 FAIL src/module.{extension}:1 fn_lines 100/80 → extract helper functions; do not collapse lines\n"
+            )
+        );
+    }
+}
+
+#[test]
+fn unsupported_languages_emit_one_skipped_summary() {
+    let repo = clean_repo();
+    repo.write("src/a.go", "package main\n");
+    repo.write("src/b.go", "package main\n");
+    repo.write("src/C.java", "class C {}\n");
+    repo.write("src/App.vue", "<template />\n");
+    repo.write("src/run.sh", "echo ok\n");
+
+    let output = repo.run(&["check", "--all"]);
+    assert!(output.status.success(), "stderr:\n{}", stderr(&output));
+    assert_eq!(stdout(&output), "OK\n");
+    assert_eq!(
+        stderr(&output),
+        "INFO skipped 5 unsupported files (.go ×2, .java ×1, .sh ×1, .vue ×1)\n"
+    );
+
+    let json = repo.run(&["check", "--all", "--json"]);
+    assert!(json.status.success(), "stderr:\n{}", stderr(&json));
+    assert_eq!(stderr(&json), "");
+    let value: serde_json::Value =
+        serde_json::from_str(&stdout(&json)).expect("check --json must stay valid JSON");
+    assert_eq!(value["passed"], true);
+}
+
+#[test]
+fn unsupported_language_files_get_language_agnostic_file_limits() {
+    let repo = clean_repo();
+    repo.write("src/tool.go", &"value += 1\n".repeat(700));
+
+    let output = repo.run(&["check", "--all"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        "FAIL src/tool.go:1 file_lines 700/600 → split into focused modules; do not minify\n\
+         INFO skipped 1 unsupported files (.go ×1)\n"
+    );
+}
+
+#[test]
+fn minified_line_fails_while_urls_comments_ignores_and_assets_pass() {
+    let repo = clean_repo();
+    repo.write(
+        "agent-guard.toml",
+        "max_line_length = 200\nline_length_ignore = [\"src/generated/*\", \"allow-long-line\"]\n",
+    );
+    let comment = format!("// {}", "comment ".repeat(30));
+    let url_line = format!(
+        "const endpoint = \"https://example.com/{}\";",
+        "a".repeat(180)
+    );
+    let ignored = format!(
+        "const marker = \"allow-long-line\"; // {}",
+        "x".repeat(190)
+    );
+    let minified = format!("function compact(){{{}}}", "value+=1;".repeat(40));
+    let actual = minified.chars().count();
+    let source = format!("{comment}\n{url_line}\n{ignored}\n{minified}\n");
+    repo.write("src/app.js", &source);
+    repo.write(
+        "src/generated/huge.js",
+        &format!("const huge = \"{}\";\n", "x".repeat(250)),
+    );
+    repo.write(
+        "src/bundle.min.js",
+        &format!("const minified = \"{}\";\n", "x".repeat(250)),
+    );
+    repo.write(
+        "package-lock.json",
+        &format!("{{\n{}\n}}\n", "  \"x\": 1,\n".repeat(700)),
+    );
+
+    let output = repo.run(&["check", "--all"]);
+    assert_eq!(output.status.code(), Some(1), "stderr:\n{}", stderr(&output));
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "FAIL src/app.js:4 line_length {actual}/200 (+0 more) → split the line; do not minify\n"
+        )
+    );
+}
+
+#[test]
+fn custom_max_line_length_is_applied() {
+    let repo = clean_repo();
+    repo.write("agent-guard.toml", "max_line_length = 60\n");
+    let long_line = format!("const compact = \"{}\";", "x".repeat(60));
+    repo.write("src/app.js", &format!("{long_line}\n"));
+
+    let output = repo.run(&["check", "--all"]);
+    assert_eq!(output.status.code(), Some(1), "stderr:\n{}", stderr(&output));
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "FAIL src/app.js:1 line_length {}/60 (+0 more) → split the line; do not minify\n",
+            long_line.chars().count()
+        )
+    );
+}
+
+#[test]
+fn python_multiline_docstrings_do_not_hide_functions() {
+    for quote in ["\"\"\"", "'''"] {
+        let other = if quote == "\"\"\"" { "'''" } else { "\"\"\"" };
+        let repo = clean_repo();
+        let mut source = String::from("def long_function():\n");
+        source.push_str(&format!(
+            "    {quote}Docstring with 'single' and \"double\" # comment\n"
+        ));
+        source.push_str(&format!(
+            "    still inside {other} with # and // markers\n"
+        ));
+        source.push_str(&format!("    {quote}\n"));
+        while source.lines().count() < 99 {
+            source.push_str("    value += 1\n");
+        }
+        source.push_str("    return value\n");
+        repo.write("src/lib.py", &source);
+
+        let count = repo.run(&["count", "src/lib.py", "--json"]);
+        assert!(count.status.success(), "count stderr:\n{}", stderr(&count));
+        let value: serde_json::Value =
+            serde_json::from_str(&stdout(&count)).expect("count --json must be valid JSON");
+        let functions = value["files"][0]["functions"]
+            .as_array()
+            .expect("functions array");
+        assert_eq!(functions.len(), 1, "quote {quote}");
+        assert_eq!(functions[0]["name"], "long_function");
+        assert_eq!(functions[0]["lines"], 100);
+        assert_eq!(functions[0]["status"], "OVER");
+
+        let check = repo.run(&["check", "--all"]);
+        assert_eq!(check.status.code(), Some(1), "quote {quote}");
+        assert_eq!(stdout(&check), "");
+        assert_eq!(
+            stderr(&check),
+            "FAIL src/lib.py:1 fn_lines 100/80 → extract helper functions; do not collapse lines\n"
+        );
+    }
 }

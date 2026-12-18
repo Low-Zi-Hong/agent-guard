@@ -18,13 +18,13 @@ pub struct CapRaise {
 }
 
 impl CapRaise {
-    /// Build the terse `ratchet_raise` finding emitted by `check`.
+    /// Build the terse `cap_raised` finding emitted by `check`.
     pub fn finding(&self) -> Finding {
         Finding::new("RATCHET RAISE", Some(CONFIG_FILE.to_string()), self.detail())
             .with_diagnostic(Diagnostic::new(
                 CONFIG_FILE,
                 1,
-                "ratchet_raise",
+                "cap_raised",
                 self.current,
                 self.previous,
                 format!(

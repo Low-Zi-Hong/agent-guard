@@ -2,13 +2,13 @@
 
 ## Purpose
 
-Defines the persisted ratchet schema, the `agent-guard.toml` architecture and preset schema, default thresholds, app routing, and serializable violation records.
+Defines the persisted ratchet schema, the `agent-guard.toml` architecture and preset schema, default thresholds (file, function, Markdown, and line-length budgets), app routing, and serializable violation records.
 
 ## Constants
 
 - `CONFIG_FILE`: `.file-sizes.json`; `AGENT_CONFIG_FILE`: `agent-guard.toml`.
 - `CLAUDE_FILE`: `CLAUDE.md`; `CLAUDE_POINTER`: `Read AGENTS.md and .agents/rules.md before taking any action.`
-- `MAX_FILE_LINES`, `MAX_FUNCTION_LINES`, `MAX_MARKDOWN_LINES`: `600`, `80`, `250`.
+- `MAX_FILE_LINES`, `MAX_FUNCTION_LINES`, `MAX_MARKDOWN_LINES`, `MAX_LINE_LENGTH`: `600`, `80`, `250`, `200`.
 
 ## Types
 
@@ -45,6 +45,15 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
   - `Error` records failures.
 - **Helper Functions**: None.
 
+### `ForbiddenPathsMode`
+- **Input Format**: Lowercase TOML string: `off`, `warn`, or `error`.
+- **Output Format**: Enforcement level for Git-tracked forbidden paths.
+- **Brief Process**:
+  - `Off` skips the check and is the code default.
+  - `Warn` records warnings without failing.
+  - `Error` records failures; `init` writes `"error"` by default.
+- **Helper Functions**: None.
+
 ### `AppConfig`
 - **Input Format**: One `[[apps]]` TOML table with `name`, `root`, `src_dir`, and `spec_dir`.
 - **Output Format**: Resolved paths for one app.
@@ -64,13 +73,15 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 
 ### `AgentGuardConfig`
 - **Input Format**: Deserialized from `agent-guard.toml`; missing fields use defaults.
-- **Output Format**: Thresholds, policy flags, spec mode, handoff flag, presets, and app list.
+- **Output Format**: Thresholds, line-length rules, policy flags, pointer files, forbidden-path settings, spec mode, handoff flag, presets, and app list.
 - **Brief Process**:
-  - Default thresholds to 600, 80, and 250.
-  - Default pointer and pure-source checks to enabled, spec mode to `off`, and handoff to `false`.
-  - Accept `handoff` and `handoff_check` as aliases for `enforce_handoff`.
+  - Default `max_file_lines`, `max_function_lines`, `max_markdown_lines`, and `max_line_length` to 600, 80, 250, and 200.
+  - Default `line_length_ignore` to an empty list and accept alias keys such as `line_length_ignore_patterns` and `max_line_length_ignore`.
+  - Default pointer and pure-source checks to enabled, `pointer_files` to `["CLAUDE.md"]`, and keep `enforce_claude_pointer` as the compatibility switch.
+  - Default `forbidden_paths_mode` to `off` with empty `forbidden_paths_extra` and `forbidden_paths_allow`.
+  - Default spec mode to `off` and handoff to `false`; accept `handoff` and `handoff_check` aliases.
   - Default presets to `PresetsConfig::default()` and treat an empty app list as the root app.
-- **Helper Functions**: `load`, `load_or_default`, `limits`, `effective_apps`.
+- **Helper Functions**: `load`, `load_or_default`, `limits`, `effective_pointer_files`, `effective_apps`.
 
 ### `Finding`
 - **Input Format**: Rule label, optional repository-relative path, message, and optional text `Diagnostic`.
@@ -131,6 +142,14 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 - **Output Format**: A `Limits` value for the ratchet.
 - **Brief Process**:
   - Copy `max_file_lines`, `max_function_lines`, and `max_markdown_lines`.
+- **Helper Functions**: None.
+
+### `AgentGuardConfig::effective_pointer_files() -> Vec<String>`
+- **Input Format**: `enforce_claude_pointer` flag and `pointer_files` list.
+- **Output Format**: Configured pointer files, or an empty list when the legacy flag disables pointer checks.
+- **Brief Process**:
+  - Clone `pointer_files` when `enforce_claude_pointer` is true.
+  - Return an empty vector when the compatibility flag is false.
 - **Helper Functions**: None.
 
 ### `AgentGuardConfig::effective_apps() -> Vec<AppConfig>`

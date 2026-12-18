@@ -56,6 +56,7 @@ impl PolicyViolation {
 pub struct PolicyReport {
     pub errors: Vec<PolicyViolation>,
     pub warnings: Vec<PolicyViolation>,
+    pub infos: Vec<String>,
 }
 
 impl PolicyReport {
@@ -65,6 +66,10 @@ impl PolicyReport {
 
     pub fn push_warning(&mut self, violation: PolicyViolation) {
         self.warnings.push(violation);
+    }
+
+    pub fn push_info(&mut self, line: impl Into<String>) {
+        self.infos.push(line.into());
     }
 }
 
@@ -76,10 +81,11 @@ pub fn run_policy_checks(
 ) -> PolicyReport {
     let apps = config.effective_apps();
     let mut report = PolicyReport::default();
-    check_claude_pointer(root, config.enforce_claude_pointer, changed, &mut report);
+    check_pointer_files(root, config, changed, &mut report);
     check_source_markdown(root, &apps, config.forbid_md_in_src, changed, &mut report);
     check_spec_mirrors(root, &apps, config.spec_mirror_mode, changed, &mut report);
     check_handoff(root, config.enforce_handoff, changed, &mut report);
+    crate::forbidden::check(root, config, &mut report);
     report
 }
 
@@ -87,38 +93,47 @@ fn is_selected(changed: Option<&BTreeSet<String>>, relative: &str) -> bool {
     changed.is_none_or(|paths| paths.contains(relative))
 }
 
-fn check_claude_pointer(
+fn check_pointer_files(
     root: &Path,
-    enabled: bool,
+    config: &AgentGuardConfig,
     changed: Option<&BTreeSet<String>>,
     report: &mut PolicyReport,
 ) {
-    if !enabled || !is_selected(changed, CLAUDE_FILE) {
-        return;
+    for relative in config.effective_pointer_files() {
+        if !is_selected(changed, &relative) {
+            continue;
+        }
+        check_pointer_file(root, &relative, report);
     }
-    let path = root.join(CLAUDE_FILE);
-    let diagnostic = Diagnostic::new(
-        CLAUDE_FILE,
-        1,
-        "claude_pointer",
-        0,
-        1,
-        "write the exact one-line pointer to CLAUDE.md",
-    );
-    match fs::read_to_string(&path) {
+}
+
+fn check_pointer_file(root: &Path, relative: &str, report: &mut PolicyReport) {
+    let is_claude = relative == CLAUDE_FILE;
+    let (rule, rule_id) = if is_claude {
+        ("CLAUDE", "claude_pointer")
+    } else {
+        ("POINTER", "pointer_file")
+    };
+    let hint = if is_claude {
+        "write the exact one-line pointer to CLAUDE.md".to_string()
+    } else {
+        format!("write the exact one-line pointer to {relative}")
+    };
+    let diagnostic = Diagnostic::new(relative, 1, rule_id, 0, 1, hint);
+    match fs::read_to_string(root.join(relative)) {
         Ok(contents) if contents.trim() == CLAUDE_POINTER => {}
         Ok(_) => report.push_error(
             PolicyViolation::new(
-                "CLAUDE",
-                CLAUDE_FILE,
+                rule,
+                relative,
                 format!("must contain exactly one line: {CLAUDE_POINTER}"),
             )
             .with_diagnostic(diagnostic),
         ),
         Err(_) => report.push_error(
             PolicyViolation::new(
-                "CLAUDE",
-                CLAUDE_FILE,
+                rule,
+                relative,
                 format!("missing required pointer: {CLAUDE_POINTER}"),
             )
             .with_diagnostic(diagnostic),
@@ -240,7 +255,106 @@ fn check_spec_mirrors(
                 push_spec(report, strict, violation);
             }
         }
+        check_spec_cleanliness(root, app, strict, changed, report);
     }
+}
+
+fn check_spec_cleanliness(
+    root: &Path,
+    app: &AppConfig,
+    strict: bool,
+    changed: Option<&BTreeSet<String>>,
+    report: &mut PolicyReport,
+) {
+    let spec_dir = app.spec_path(root);
+    if !spec_dir.is_dir() {
+        return;
+    }
+    let source_dir = app.source_dir(root);
+    let mut files = Vec::new();
+    if collect_files(&spec_dir, &mut files).is_err() {
+        return;
+    }
+    files.sort();
+    for file in files {
+        let display = display_path(root, &file);
+        if !is_selected(changed, &display) || !is_markdown(&file) {
+            continue;
+        }
+        let Ok(relative) = file.strip_prefix(&spec_dir) else {
+            continue;
+        };
+        if !has_matching_source(&source_dir, relative) {
+            let violation = PolicyViolation::new(
+                "SPEC",
+                display.clone(),
+                "orphan spec has no matching source file",
+            )
+            .with_diagnostic(Diagnostic::new(
+                display.clone(),
+                1,
+                "spec_orphan",
+                1,
+                0,
+                "remove the orphan spec or restore its source file",
+            ));
+            push_spec(report, strict, violation);
+        }
+        let Ok(contents) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let non_blank = contents
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count();
+        if non_blank < 5 {
+            report.push_warning(
+                PolicyViolation::new(
+                    "SPEC",
+                    display.clone(),
+                    format!("stub spec has {non_blank} non-blank line(s); at least 5 required"),
+                )
+                .with_diagnostic(Diagnostic::new(
+                    display,
+                    1,
+                    "spec_stub",
+                    non_blank,
+                    5,
+                    "add In/Out/Flow contract sections (at least 5 non-blank lines)",
+                )),
+            );
+        }
+    }
+}
+
+fn has_matching_source(source_dir: &Path, spec_relative: &Path) -> bool {
+    let stem_relative = spec_relative.with_extension("");
+    let Some(stem) = stem_relative.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let parent = stem_relative.parent().unwrap_or_else(|| Path::new(""));
+    let directory = source_dir.join(parent);
+    let Ok(entries) = fs::read_dir(&directory) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let stem_matches = path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .is_some_and(|value| value == stem);
+        let extension_matches = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(is_source_extension);
+        if stem_matches && extension_matches {
+            return true;
+        }
+    }
+    false
 }
 
 fn check_handoff(

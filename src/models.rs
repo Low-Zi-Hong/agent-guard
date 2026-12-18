@@ -14,6 +14,7 @@ pub const CLAUDE_POINTER: &str =
 pub const MAX_FILE_LINES: usize = 600;
 pub const MAX_FUNCTION_LINES: usize = 80;
 pub const MAX_MARKDOWN_LINES: usize = 250;
+pub const MAX_LINE_LENGTH: usize = 200;
 
 /// Hard limits mirrored into `.file-sizes.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +80,16 @@ impl Config {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SpecMirrorMode {
+    #[default]
+    Off,
+    Warn,
+    Error,
+}
+
+/// Forbidden-path enforcement level configured in `agent-guard.toml`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ForbiddenPathsMode {
     #[default]
     Off,
     Warn,
@@ -172,9 +183,21 @@ pub struct AgentGuardConfig {
     pub max_file_lines: usize,
     pub max_function_lines: usize,
     pub max_markdown_lines: usize,
+    pub max_line_length: usize,
+    #[serde(
+        alias = "line_length_ignore_patterns",
+        alias = "max_line_length_ignore",
+        alias = "line_length_ignored_patterns",
+        alias = "ignore_line_length_patterns"
+    )]
+    pub line_length_ignore: Vec<String>,
     pub enforce_claude_pointer: bool,
+    pub pointer_files: Vec<String>,
     pub forbid_md_in_src: bool,
     pub spec_mirror_mode: SpecMirrorMode,
+    pub forbidden_paths_mode: ForbiddenPathsMode,
+    pub forbidden_paths_extra: Vec<String>,
+    pub forbidden_paths_allow: Vec<String>,
     #[serde(alias = "handoff", alias = "handoff_check")]
     pub enforce_handoff: bool,
     pub presets: PresetsConfig,
@@ -187,9 +210,15 @@ impl Default for AgentGuardConfig {
             max_file_lines: MAX_FILE_LINES,
             max_function_lines: MAX_FUNCTION_LINES,
             max_markdown_lines: MAX_MARKDOWN_LINES,
+            max_line_length: MAX_LINE_LENGTH,
+            line_length_ignore: Vec::new(),
             enforce_claude_pointer: true,
+            pointer_files: vec![CLAUDE_FILE.to_string()],
             forbid_md_in_src: true,
             spec_mirror_mode: SpecMirrorMode::Off,
+            forbidden_paths_mode: ForbiddenPathsMode::Off,
+            forbidden_paths_extra: Vec::new(),
+            forbidden_paths_allow: Vec::new(),
             enforce_handoff: false,
             presets: PresetsConfig::default(),
             apps: Vec::new(),
@@ -220,6 +249,15 @@ impl AgentGuardConfig {
             max_file_lines: self.max_file_lines,
             max_function_lines: self.max_function_lines,
             max_markdown_lines: self.max_markdown_lines,
+        }
+    }
+
+    /// Return pointer files to enforce, honoring the legacy boolean switch.
+    pub fn effective_pointer_files(&self) -> Vec<String> {
+        if self.enforce_claude_pointer {
+            self.pointer_files.clone()
+        } else {
+            Vec::new()
         }
     }
 

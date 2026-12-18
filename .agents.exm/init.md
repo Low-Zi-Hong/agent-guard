@@ -1,72 +1,35 @@
-<!-- agent-guard-preset: init.md@0.1.3 -->
+<!-- agent-guard-preset: init.md@0.1.4 -->
 
-# Project Initialization Blueprint (agent-guard)
+# Project Initialization Blueprint
 
-You are initializing a repository with standardized architecture guardrails. Execute every step in order without asking unnecessary questions. Do not modify existing business logic during initialization.
+Initialize this repository with standardized `agent-guard` guardrails. Execute steps in order without unnecessary questions. Do not modify existing business logic or legacy code.
 
-## Repository Map
+## Step 1: Inspect the Repository
+Scan the repo root and manifest files (`package.json`, `Cargo.toml`, `pyproject.toml`, etc.) to identify:
+- Where source code actually lives (`src/`, `app/`, `routes/`, `<app>/src/`, or the repo root) and whether the layout is single-app or multi-app.
+- Existing build, test, and lint commands.
+- Existing runtime dependencies (do NOT add, remove, or upgrade dependencies).
 
-`agent-guard` is a single Rust crate (edition 2024) that scaffolds and enforces repository architecture. It has no sub-applications.
+## Step 2: Scaffold
+1. If `agent-guard.toml` is missing, run `agent-guard init` (multi-app: `agent-guard init --apps a,b`). It creates the governance files, `.githooks/pre-commit`, and a baseline `.file-sizes.json` that grandfathers every existing oversized file and function. Existing files are skipped; pass `--force` only when overwriting is explicitly requested.
+2. If `agent-guard` is unavailable or terminal access is disabled, create the files in Step 3 manually and report that the baseline was not generated.
+3. Fix the layout to match Step 1:
+   - Set each `[[apps]]` block's `src_dir` and `spec_dir` to the real source and spec directories. Do not leave the default `src_dir = "src"` if the project does not use it.
+   - Delete empty directories (e.g. `src/`, `spec/`) that scaffolding created but the project does not use. Never delete a non-empty directory.
 
-| Path | Purpose |
-| --- | --- |
-| `src/main.rs` | CLI entrypoint and `init` / `check` / `baseline` / `update` dispatch |
-| `src/init.rs` | Governance scaffolding, hooks, and baseline setup |
-| `src/checks.rs` | Pointer, pure-source, and spec-mirror checks |
-| `src/models.rs` | JSON and TOML configuration models |
-| `src/presets.rs` | Preset Markdown version comparison and GitHub pulling |
-| `src/agent_exm.rs` | Cached `agents-exm.zip` unpack, prompt, and agent launch |
-| `src/scanner.rs` | Ignore-aware walker and line/function counters |
-| `src/ratchet.rs` | Baseline construction and violation evaluation |
-| `src/templates.rs` | English starter templates |
-| `spec/` | 1:1 mirrored specs for `src/` |
-| `agent-guard.toml` | Thresholds, policy flags, and app routing |
-| `.file-sizes.json` | Shrink-only ratchet caps |
-| `.agents/rules.md` | Canonical repository rules |
-| `.agents/handoff.md` | Rolling three-entry session log |
-| `.agents.exm/` | Example governance templates; not active rules |
-
-Runtime dependencies: `clap`, `ignore`, `serde`, `serde_json`, `toml`, `ureq` (Rustls TLS). Adding, removing, or upgrading a dependency requires explicit human approval.
-
-## Step 1: Create Core Governance Files
-
-Create the following at the repository root if they do not exist:
-
-1. `.agents/rules.md`: Copy the zero-nuance rulebook; keep the lowercase filename.
-2. `AGENTS.md` (<= 250 lines): AI routing table, repository map, commands, forbidden dependencies, and working guidelines.
+## Step 3: Core Governance Files
+Create only missing files; never overwrite existing ones:
+1. `.agents/rules.md`: Copy the canonical rulebook (keep the lowercase filename).
+2. `AGENTS.md` (<= 250 lines): Directory map, key commands, boundaries, and entry routing based on Step 1. If `init` generated it, edit it to match the real project and remove any section about a module that is OFF (spec loading, handoff).
 3. `CLAUDE.md` (exactly 1 line): `Read AGENTS.md and .agents/rules.md before taking any action.`
-4. `README.md` (<= 250 lines): overview, scaffolded layout, configuration, checks, and development commands.
-5. `agent-guard.toml`: default thresholds, presets, and app routing (see Step 3).
-6. `.agents/handoff.md`: rolling three-entry template; prepend a real entry after each session.
-
-Do not create `.claude/`, `.junie/`, `.cursor/`, or duplicate `AGENT.md` files. Reusable workflows belong only in `.agents/skills/<skill-name>/SKILL.md`.
-
-## Step 2: Enforce Mirrored Specs
-
-This repository has no sub-applications. Mirror the crate directly:
-
-- Every primary `src/<module>.rs` must have `spec/<module>.md`.
-- Required mirrors: `main`, `init`, `checks`, `models`, `presets`, `agent_exm`, `scanner`, `ratchet`, and `templates`.
-- Exclude test files and standalone helper/utility files from the mirror set.
-- Each primary function section must contain Input Format, Output Format, Brief Process (3-6 bullets), and Helper Functions.
-- Update the matching spec in the same task whenever behavior changes.
-- Keep `src/` free of stray Markdown. Never place docs in source directories.
-
-For multi-app repositories, use `<app>/src/<path>.<ext>` -> `<app>/spec/<path>.md`.
-
-## Step 3: Scaffold with `agent-guard init`
-
-1. Single-app mode (default): `agent-guard init` creates `src/` and `spec/` at the root.
-2. Multi-app mode: `agent-guard init --apps backend,web,admin` creates each app root, source directory, spec directory, and per-app README.
-3. Existing files are skipped and logged as `skipped (exists)`. Pass `--force` only when overwriting is intentional.
-4. `init` writes `.githooks/pre-commit`, marks it executable on Unix, and runs `git config core.hooksPath .githooks` when `.git` exists.
-5. `init` writes `.file-sizes.json` when missing. Use `agent-guard baseline` later to refresh shrink-only caps.
-6. `agent-guard.toml` schema:
+4. `README.md` (<= 250 lines): Project overview, setup, and check commands (create only if missing).
+5. `agent-guard.toml`: Default configuration:
 
 ```toml
 max_file_lines = 600
 max_function_lines = 80
 max_markdown_lines = 250
+max_line_length = 200
 enforce_claude_pointer = true
 forbid_md_in_src = true
 spec_mirror_mode = "off"
@@ -81,27 +44,31 @@ auto_update_on_check = false
 local = ".agents/rules.md"
 remote = ".agents.exm/rules.md"
 
-[[apps]]
-name = "root"
-root = "."
-src_dir = "src"
-spec_dir = "spec"
+# One [[apps]] block per source root found in Step 1. Example:
+# [[apps]]
+# name = "api"
+# root = "."
+# src_dir = "routes"
+# spec_dir = "spec"
 ```
 
-- `spec_mirror_mode`: `"off"` (default), `"warn"`, or `"error"`.
-- `enforce_handoff`: `false` by default; set `true` to require `.agents/handoff.md`.
-- Managed presets start with `<!-- agent-guard-preset: <name>@<x.y.z> -->`.
-- `agent-guard update [--dry-run]` pulls newer presets; `check --sync` pulls first.
-- An empty `[[apps]]` list means a single app rooted at `.` with `src/` and `spec/`.
-- TOML thresholds override the persisted `.file-sizes.json` limits.
+Layout rules:
+- Do NOT create `.claude/`, `.cursor/`, `.junie/`, or duplicate `AGENT.md` files.
+- Reusable workflows live only in `.agents/skills/<skill-name>/SKILL.md`.
+- Keep source directories free of stray `.md` files.
 
-## Step 4: Verification & Handoff
+## Step 4: Optional Modules (OFF by Default)
+Execute these only if explicitly enabled in `agent-guard.toml`:
+- Mirrored specs (`spec_mirror_mode = "warn"` or `"error"`): Map `<app>/src/<path>.<ext>` -> `<app>/spec/<path>.md` (exclude tests and standalone helpers). Max 250 lines/doc; document public contracts as In / Out / Flow.
+- Decision log (`enforce_handoff = true`): Create `.agents/handoff.md`. Log decisions only, max 2 lines each: `- [YYYY-MM-DD] [folder] [ACTIVE] — Choice & rejected alternative. Reason.` Mark replaced entries `[SUPERSEDED by YYYY-MM-DD]` instead of deleting.
 
-- Run `cargo build --release`, then `agent-guard init`, then `agent-guard check --all` once before finishing.
-- Run `agent-guard update --dry-run` to confirm preset versions without writing.
-- Confirm every `.md` is <= 250 lines, every source file <= 600 lines, and every function <= 80 lines. Never minify or collapse lines (including CSS/HTML) to satisfy limits; CSS, HTML, and static assets are excluded from line caps.
-- If terminal execution is disabled, report that checks were not run; never claim they passed.
-- Confirm `CLAUDE.md` trims to the exact pointer line.
-- Confirm `src/` contains no `.md` files and every primary source file has a `spec/` mirror.
-- Prepend a handoff entry: `## [YYYY-MM-DD HH:MM] <Scope> - <Status>` with Changed Files, Decisions, Guard Status, and Next Step / Traps.
-- Output a concise checklist of created files and any missing project parameters requiring human confirmation.
+## Step 5: Verify
+1. Confirm `git config --get core.hooksPath` prints `.githooks`; if it is empty and `.git` exists, run `git config core.hooksPath .githooks`. Ensure `.githooks/pre-commit` is executable on Unix.
+2. Confirm `.file-sizes.json` exists. If missing, run `agent-guard baseline` once. Violations that already exist are grandfathered by this baseline; do NOT refactor them during initialization.
+3. Run `agent-guard check --all` once before finishing:
+   - Fix a `FAIL` only if it is in a file you created or changed during initialization (max 2 retries).
+   - If a legacy file fails, report it in the checklist instead of refactoring it.
+   - Never minify or collapse lines (or delete/skip tests) to pass checks.
+   - CSS, HTML, and static assets are excluded from line caps.
+4. If terminal execution is disabled, state `"checks not run"`. Never claim they passed.
+5. Output a concise checklist of created/skipped files, the `[[apps]]` layout you chose, and any missing project details that need human confirmation.

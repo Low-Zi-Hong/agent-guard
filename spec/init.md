@@ -24,7 +24,7 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
 - **Output Format**: `Ok(())` after scaffolding, or a readable error string.
 - **Brief Process**:
   - Resolve the project name and app layouts.
-  - Scaffold governance files and app directories.
+  - Scaffold governance files and app directories, then append default forbidden paths to `.gitignore` without duplicates.
   - Refresh the `agents-exm.zip` cache and unpack it into `.agents/`.
   - Configure Git hooks, initialize `.file-sizes.json`, and print every log line.
   - After success, launch a detected agent CLI or print the `.agents/init.md` prompt.
@@ -76,6 +76,7 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
   - Write `README.md`, `AGENTS.md`, `CLAUDE.md`, and `agent-guard.toml`.
   - Write `.agents/rules.md`, `.agents/handoff.md`, and both `.gitkeep` files.
   - Create `.agents/skills/agent-guard/SKILL.md` when missing, regardless of `--force`.
+  - Write the pinned `.github/workflows/agent-guard.yml` workflow.
   - Write `.githooks/pre-commit` and mark it executable.
 - **Helper Functions**: `write`, `mark_executable`, template builders.
 
