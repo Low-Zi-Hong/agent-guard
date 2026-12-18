@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `countline`), `baseline`, and `update` (check is the default), and merges preset-sync, size-ratchet, and architecture-policy findings into terse text or structured JSON reports.
+Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `countline`), `baseline`, and `update` (check is the default), and merges preset-sync, size-ratchet, cap-raise, and architecture-policy findings into terse text or structured JSON reports.
 
 ## CLI Types
 
 - `Cli`: clap parser with an optional subcommand.
-- `Commands`: `Init { apps, force, run }`, `Check { sync, json, all }`, `Count { paths, json }`, `Baseline`, and `Update { dry_run }`.
+- `Commands`: `Init { apps, force, run }`, `Check { sync, json, all, base }`, `Count { paths, json }`, `Baseline { allow_raise }`, and `Update { dry_run }`.
 - `CheckJson`: serializable `passed`, `errors`, `warnings`, and `messages` fields.
 
 ## Functions
@@ -17,7 +17,7 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
 - **Input Format**: Process arguments parsed by clap.
 - **Output Format**: Process exit code; `0` on success, `1` on failures.
 - **Brief Process**:
-  - Parse the CLI and default to `Commands::Check { sync: false, json: false, all: false }`.
+  - Parse the CLI and default to `Commands::Check { sync: false, json: false, all: false, base: None }`.
   - Dispatch to `run_init`, `run_check`, `run_count`, `run_baseline`, or `run_update`.
 - **Helper Functions**: `run_init`, `run_check`, `run_count`, `run_baseline`, `run_update`.
 
@@ -48,17 +48,18 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
   - Map `Ok(true)` to success, `Ok(false)` to failure, and fatal errors to `fail`.
 - **Helper Functions**: `count::run`, `fail`.
 
-### `run_check(sync, json, all) -> ExitCode`
+### `run_check(sync, json, all, base) -> ExitCode`
 
-- **Input Format**: Current directory, `agent-guard.toml`, `.file-sizes.json`, and the `--sync`, `--json`, and `--all` flags.
-- **Output Format**: Exit code with terse diagnostics (`FAIL`/`WARN`, optional `INFO` observation) or unchanged structured JSON.
+- **Input Format**: Current directory, `agent-guard.toml`, `.file-sizes.json`, and the `--sync`, `--json`, `--all`, and `--base <ref>` inputs.
+- **Output Format**: Exit code with terse diagnostics (`FAIL`/`WARN`, optional `INFO` observation, or the zero-file `OK` hint) or unchanged structured JSON.
 - **Brief Process**:
   - Load the TOML configuration, or defaults when absent.
-  - Unless `--all` is set, resolve changed/untracked paths; outside Git, fall back to full scope.
+  - Validate `--base` resolves in Git, failing with `cannot resolve --base ref` when it does not.
+  - Unless `--all` is set, resolve changed/untracked paths relative to `--base` (default `HEAD`); outside Git, fall back to full scope.
   - Run preset sync first when `--sync` is set or `auto_update_on_check` is true.
-  - Run the size ratchet and every policy check with the resolved changed-file scope.
-  - In text mode only, count `[ASSUMPTION]` observations in eligible source files (incremental added diff lines plus untracked files, or workspace-wide with `--all`), then delegate output and exit status to `finish_check`.
-- **Helper Functions**: `changed_files`, `assumption_count`, `sync_presets`, `check_ratchet`, `run_policy_checks`, `finish_check`, `fail`.
+  - Run the size ratchet, cap-raise comparison against the baseline ref, and every policy check with the resolved scope.
+  - In text mode only, count `[ASSUMPTION]` observations (incremental added diff lines plus untracked files, or workspace-wide with `--all`), then pass the empty-incremental flag to `finish_check`.
+- **Helper Functions**: `git_ref_exists`, `changed_files`, `assumption_count`, `sync_presets`, `check_ratchet`, `check_cap_raises`, `run_policy_checks`, `finish_check`, `fail`.
 
 ### `sync_presets(root, config, explicit, messages, errors, warnings)`
 
@@ -91,13 +92,13 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
   - Fall back to the canonical TOML config filename.
 - **Helper Functions**: None.
 
-### `finish_check(json, messages, errors, warnings, assumptions) -> ExitCode`
+### `finish_check(json, messages, errors, warnings, assumptions, empty_incremental) -> ExitCode`
 
-- **Input Format**: JSON flag, sync messages, errors, warnings, and observed assumption count.
+- **Input Format**: JSON flag, sync messages, errors, warnings, observed assumption count, and whether an incremental scan selected zero files.
 - **Output Format**: Unchanged JSON document or human-readable report plus the exit code.
 - **Brief Process**:
   - In JSON mode, call `print_check_json` with the unchanged fields and no extra output.
-  - Otherwise print sync messages and delegate to `print_report` with the assumption count.
+  - Otherwise print sync messages and delegate to `print_report` with the assumption count and empty-incremental flag.
 - **Helper Functions**: `print_check_json`, `print_report`.
 
 ### `print_check_json(messages, errors, warnings) -> ExitCode`
@@ -133,22 +134,34 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
   - Append every `Violation::finding`, which maps to `file_lines`, `fn_lines`, `md_lines`, `ratchet`, or `stale_cap`.
 - **Helper Functions**: `Config::load`, `scope_config`, `scan_workspace_filtered`, `evaluate`, `Finding::with_diagnostic`.
 
-### `changed_files(root) -> Option<BTreeSet<String>>`
+### `check_cap_raises(root, base, errors)`
 
-- **Input Format**: Workspace root and Git working tree state.
+- **Input Format**: Workspace root, optional `--base` ref (default `HEAD`), and output list.
+- **Output Format**: Appends `FAIL .file-sizes.json:1 ratchet_raise <new>/<old> → cap raised for <key>; revert or obtain owner approval` findings.
+- **Brief Process**:
+  - Read `<ref>:.file-sizes.json` with `git show`; skip when absent, unreadable, or invalid.
+  - Load the current `.file-sizes.json`; skip when missing or already reported as invalid.
+  - Compare baselines with `cap_raises` and push each `CapRaise::finding` for raised caps.
+  - Ignore lowered, removed, and newly added caps.
+- **Helper Functions**: `git_raw`, `Config::load`, `cap_raises`, `CapRaise::finding`.
+
+### `changed_files(root, base) -> Option<BTreeSet<String>>`
+
+- **Input Format**: Workspace root and optional `--base` ref (default `HEAD`).
 - **Output Format**: Changed/untracked relative paths, or `None` for a full scan.
 - **Brief Process**:
   - Return `None` when outside a Git repository or when Git commands fail.
-  - Collect `git diff --name-only HEAD` and `git ls-files --others --exclude-standard`.
+  - Collect `git diff --name-only <base>` and `git ls-files --others --exclude-standard`.
   - Drop paths that no longer exist on disk.
 - **Helper Functions**: `is_git_repo`, `git_lines`.
 
-### `is_git_repo(root)` and `git_lines(root, args)`
+### `is_git_repo(root)`, `git_ref_exists(root, reference)`, and `git_lines(root, args)`
 
-- **Input Format**: Workspace root and Git arguments.
-- **Output Format**: Repository boolean or trimmed stdout lines.
+- **Input Format**: Workspace root, optional Git ref, and Git arguments.
+- **Output Format**: Repository/ref booleans or trimmed stdout lines.
 - **Brief Process**:
   - Run `git rev-parse --is-inside-work-tree` and require `true`.
+  - Verify an explicit `--base` ref with `git rev-parse --verify --quiet`.
   - Run Git commands in the workspace root and return `None` on failure.
 - **Helper Functions**: `Command`.
 
@@ -161,46 +174,47 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
   - Retain function caps whose path prefix before `::` is changed.
 - **Helper Functions**: `function_scope_changed`.
 
-### `assumption_count(root, all, changed) -> usize` and `git_raw(root, args) -> Option<String>`
+### `assumption_count(root, all, changed, base) -> usize` and `git_raw(root, args) -> Option<String>`
 
-- **Input Format**: Workspace root, `--all` flag, optional changed path set, and Git arguments.
+- **Input Format**: Workspace root, `--all` flag, optional changed path set, optional `--base` ref, and Git arguments.
 - **Output Format**: Observation count or raw Git stdout.
 - **Brief Process**:
   - Use a workspace source-file scan for `--all` or non-Git full-scan fallback.
-  - In incremental mode, count `[ASSUMPTION]` tags on staged/unstaged added lines from `git diff --unified=0 --no-color HEAD`.
+  - In incremental mode, count `[ASSUMPTION]` tags on staged/unstaged added lines from `git diff --unified=0 --no-color <base>`, defaulting `<base>` to `HEAD`.
   - Add untracked source files from `git ls-files --others --exclude-standard`, skipping paths rejected by `is_excluded_from_assumption_scan`.
   - Return `None` from `git_raw` on command or exit failure.
 - **Helper Functions**: `count_assumptions_in_workspace`, `count_added_assumptions`, `count_assumptions_in_file`, `is_excluded_from_assumption_scan`, `git_lines`.
 
-### `print_report(errors, warnings, assumptions) -> ExitCode`
+### `print_report(errors, warnings, assumptions, empty_incremental) -> ExitCode`
 
-- **Input Format**: Collected error and warning findings plus observed assumption count.
-- **Output Format**: `0` when no errors exist, otherwise `1`; `OK` on stdout; diagnostics on stderr.
+- **Input Format**: Collected error and warning findings, observed assumption count, and whether an incremental scan selected zero files.
+- **Output Format**: `0` when no errors exist, otherwise `1`; `OK` or the zero-file hint on stdout; diagnostics on stderr.
 - **Brief Process**:
   - Print each warning to stderr as `WARN <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`.
-  - Print exactly `OK` to stdout when there are no errors.
+  - Print `OK (0 files checked; use --all in CI)` when a clean incremental scan selected zero files; otherwise print exactly `OK`.
   - Print each error to stderr as `FAIL <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>` when failing.
   - When assumptions are positive, append one trailing stderr line `INFO assumptions <N> → list and confirm each [ASSUMPTION] in your final report` without changing the exit code; zero observations emit no INFO line and leave passing stderr empty.
 - **Helper Functions**: `format_finding`, `assumption_line`.
 
-### `run_baseline() -> ExitCode`
+### `run_baseline(allow_raise) -> ExitCode`
 
-- **Input Format**: Current directory and existing configuration files.
-- **Output Format**: Exit code and baseline summary.
+- **Input Format**: Current directory, existing configuration files, and the `--allow-raise` flag.
+- **Output Format**: Exit code and baseline summary or refusal diagnostic.
 - **Brief Process**:
-  - Call `write_baseline`.
+  - Call `write_baseline(allow_raise)`.
   - Print the summary on success or a stderr diagnostic on failure.
 - **Helper Functions**: `write_baseline`, `fail`.
 
-### `write_baseline() -> Result<String, String>`
+### `write_baseline(allow_raise) -> Result<String, String>`
 
-- **Input Format**: Current directory, TOML thresholds, and existing JSON caps.
-- **Output Format**: Summary string after writing `.file-sizes.json`.
+- **Input Format**: Current directory, TOML thresholds, existing JSON caps, and the `--allow-raise` flag.
+- **Output Format**: Summary string after writing `.file-sizes.json`, or a refusal error.
 - **Brief Process**:
   - Preserve existing `generated` entries.
   - Prefer TOML limits, then existing JSON limits, then defaults.
   - Scan, keep only over-limit entries via `baseline_from_scan`, and save.
-- **Helper Functions**: `AgentGuardConfig::load_or_default`, `Config::load`, `scan_workspace`, `baseline_from_scan`, `Config::save`.
+  - Unless `--allow-raise` is set, refuse with `raise_refusal` when any existing cap would grow; new and lowered caps pass.
+- **Helper Functions**: `AgentGuardConfig::load_or_default`, `Config::load`, `scan_workspace`, `baseline_from_scan`, `raise_refusal`, `Config::save`.
 
 ### `fail(message) -> ExitCode`
 

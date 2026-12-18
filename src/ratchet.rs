@@ -2,8 +2,119 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::models::{Caps, Config, Limits, Scope, Violation, ViolationKind};
+use crate::diagnostics::Diagnostic;
+use crate::models::{
+    Caps, Config, Finding, Limits, Scope, Violation, ViolationKind, CONFIG_FILE,
+};
 use crate::scanner::ScanResult;
+
+/// One existing cap that grew between two baselines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapRaise {
+    pub scope: Scope,
+    pub key: String,
+    pub previous: usize,
+    pub current: usize,
+}
+
+impl CapRaise {
+    /// Build the terse `ratchet_raise` finding emitted by `check`.
+    pub fn finding(&self) -> Finding {
+        Finding::new("RATCHET RAISE", Some(CONFIG_FILE.to_string()), self.detail())
+            .with_diagnostic(Diagnostic::new(
+                CONFIG_FILE,
+                1,
+                "ratchet_raise",
+                self.current,
+                self.previous,
+                format!(
+                    "cap raised for {}; revert or obtain owner approval",
+                    self.key
+                ),
+            ))
+    }
+
+    fn detail(&self) -> String {
+        format!(
+            "{} cap for {} raised from {} to {} lines",
+            scope_name(self.scope),
+            self.key,
+            self.previous,
+            self.current
+        )
+    }
+
+    fn refusal_detail(&self) -> String {
+        format!("{} ({} → {})", self.key, self.previous, self.current)
+    }
+}
+
+/// Compare two baselines and return every existing cap that was increased.
+pub fn cap_raises(previous: &Config, current: &Config) -> Vec<CapRaise> {
+    let mut raises = Vec::new();
+    collect_raises(
+        &mut raises,
+        Scope::File,
+        &previous.caps.files,
+        &current.caps.files,
+    );
+    collect_raises(
+        &mut raises,
+        Scope::Function,
+        &previous.caps.functions,
+        &current.caps.functions,
+    );
+    collect_raises(
+        &mut raises,
+        Scope::Markdown,
+        &previous.caps.markdown,
+        &current.caps.markdown,
+    );
+    raises
+}
+
+/// Build a refusal message when `baseline` would raise an existing cap.
+pub fn raise_refusal(previous: &Config, current: &Config) -> Option<String> {
+    let raises = cap_raises(previous, current);
+    if raises.is_empty() {
+        return None;
+    }
+    let details: Vec<String> = raises.iter().map(CapRaise::refusal_detail).collect();
+    Some(format!(
+        "refusing to raise {} cap(s): {}; pass --allow-raise to override",
+        raises.len(),
+        details.join(", ")
+    ))
+}
+
+fn collect_raises(
+    raises: &mut Vec<CapRaise>,
+    scope: Scope,
+    previous: &BTreeMap<String, usize>,
+    current: &BTreeMap<String, usize>,
+) {
+    for (key, &old) in previous {
+        let Some(&new) = current.get(key) else {
+            continue;
+        };
+        if new > old {
+            raises.push(CapRaise {
+                scope,
+                key: key.clone(),
+                previous: old,
+                current: new,
+            });
+        }
+    }
+}
+
+fn scope_name(scope: Scope) -> &'static str {
+    match scope {
+        Scope::File => "file",
+        Scope::Function => "function",
+        Scope::Markdown => "markdown",
+    }
+}
 
 /// Compare current measurements against limits and grandfathered caps.
 pub fn evaluate(config: &Config, scan: &ScanResult) -> Vec<Violation> {

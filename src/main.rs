@@ -24,7 +24,7 @@ use crate::diagnostics::{
 };
 use crate::init::InitOptions;
 use crate::models::{AgentGuardConfig, Config, Finding, Limits, AGENT_CONFIG_FILE, CONFIG_FILE};
-use crate::ratchet::{baseline_from_scan, evaluate};
+use crate::ratchet::{baseline_from_scan, cap_raises, evaluate, raise_refusal};
 use crate::scanner::{scan_workspace, scan_workspace_filtered};
 
 #[derive(Debug, Parser)]
@@ -63,6 +63,9 @@ enum Commands {
         /// Scan the entire repository instead of changed and untracked files.
         #[arg(long)]
         all: bool,
+        /// Inspect files changed since this Git ref and compare the baseline to it.
+        #[arg(long, value_name = "REF")]
+        base: Option<String>,
     },
     /// Count lines and functions in files or directories.
     #[command(alias = "countline")]
@@ -75,7 +78,11 @@ enum Commands {
         json: bool,
     },
     /// Snapshot current over-limit sizes as shrink-only caps.
-    Baseline,
+    Baseline {
+        /// Allow raising existing shrink-only caps.
+        #[arg(long)]
+        allow_raise: bool,
+    },
     /// Pull newer managed preset Markdown files from GitHub.
     Update {
         /// Report pending updates without writing files.
@@ -89,12 +96,18 @@ fn main() -> ExitCode {
         sync: false,
         json: false,
         all: false,
+        base: None,
     });
     match command {
         Commands::Init { apps, force, run } => run_init(apps, force, run),
-        Commands::Check { sync, json, all } => run_check(sync, json, all),
+        Commands::Check {
+            sync,
+            json,
+            all,
+            base,
+        } => run_check(sync, json, all, base),
         Commands::Count { paths, json } => run_count(paths, json),
-        Commands::Baseline => run_baseline(),
+        Commands::Baseline { allow_raise } => run_baseline(allow_raise),
         Commands::Update { dry_run } => run_update(dry_run),
     }
 }
@@ -131,17 +144,27 @@ fn run_count(paths: Vec<PathBuf>, json: bool) -> ExitCode {
     }
 }
 
-fn run_check(sync: bool, json: bool, all: bool) -> ExitCode {
+fn run_check(sync: bool, json: bool, all: bool, base: Option<String>) -> ExitCode {
     let root = match env::current_dir() {
         Ok(root) => root,
         Err(error) => return fail(&format!("cannot determine current directory: {error}")),
     };
+    let reference = base.as_deref();
+    if let Some(reference) = reference {
+        if !git_ref_exists(&root, reference) {
+            return fail(&format!("cannot resolve --base ref `{reference}`"));
+        }
+    }
     let (agent_config, agent_present) =
         match AgentGuardConfig::load_or_default(&root.join(AGENT_CONFIG_FILE)) {
             Ok(result) => result,
             Err(error) => return fail(&error),
         };
-    let changed = if all { None } else { changed_files(&root) };
+    let changed = if all {
+        None
+    } else {
+        changed_files(&root, reference)
+    };
     let mut messages = Vec::new();
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -154,15 +177,24 @@ fn run_check(sync: bool, json: bool, all: bool) -> ExitCode {
         &mut warnings,
     );
     check_ratchet(&root, &agent_config, agent_present, changed.as_ref(), &mut errors);
+    check_cap_raises(&root, reference, &mut errors);
     let report = run_policy_checks(&root, &agent_config, changed.as_ref());
     warnings.extend(report.warnings.iter().map(PolicyViolation::finding));
     errors.extend(report.errors.iter().map(PolicyViolation::finding));
     let assumptions = if json {
         0
     } else {
-        assumption_count(&root, all, changed.as_ref())
+        assumption_count(&root, all, changed.as_ref(), reference)
     };
-    finish_check(json, &messages, &errors, &warnings, assumptions)
+    let empty_incremental = changed.as_ref().is_some_and(BTreeSet::is_empty);
+    finish_check(
+        json,
+        &messages,
+        &errors,
+        &warnings,
+        assumptions,
+        empty_incremental,
+    )
 }
 
 fn sync_presets(
@@ -242,6 +274,7 @@ fn finish_check(
     errors: &[Finding],
     warnings: &[Finding],
     assumptions: usize,
+    empty_incremental: bool,
 ) -> ExitCode {
     if json {
         return print_check_json(messages, errors, warnings);
@@ -249,7 +282,7 @@ fn finish_check(
     for message in messages {
         println!("{message}");
     }
-    print_report(errors, warnings, assumptions)
+    print_report(errors, warnings, assumptions, empty_incremental)
 }
 
 fn print_check_json(
@@ -354,6 +387,27 @@ fn check_ratchet(
     }
 }
 
+fn check_cap_raises(root: &Path, base: Option<&str>, errors: &mut Vec<Finding>) {
+    let reference = base.unwrap_or("HEAD");
+    let object = format!("{reference}:{CONFIG_FILE}");
+    let Some(previous_raw) = git_raw(root, &["show", &object]) else {
+        return;
+    };
+    let Ok(previous) = serde_json::from_str::<Config>(&previous_raw) else {
+        return;
+    };
+    let path = root.join(CONFIG_FILE);
+    if !path.exists() {
+        return;
+    }
+    let Ok(current) = Config::load(&path) else {
+        return;
+    };
+    for raise in cap_raises(&previous, &current) {
+        errors.push(raise.finding());
+    }
+}
+
 fn is_git_repo(root: &Path) -> bool {
     Command::new("git")
         .args(["rev-parse", "--is-inside-work-tree"])
@@ -363,6 +417,14 @@ fn is_git_repo(root: &Path) -> bool {
         .is_some_and(|output| {
             output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true"
         })
+}
+
+fn git_ref_exists(root: &Path, reference: &str) -> bool {
+    Command::new("git")
+        .args(["rev-parse", "--verify", "--quiet", reference])
+        .current_dir(root)
+        .output()
+        .is_ok_and(|output| output.status.success())
 }
 
 fn git_lines(root: &Path, args: &[&str]) -> Option<Vec<String>> {
@@ -378,11 +440,12 @@ fn git_lines(root: &Path, args: &[&str]) -> Option<Vec<String>> {
     Some(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect())
 }
 
-fn changed_files(root: &Path) -> Option<BTreeSet<String>> {
+fn changed_files(root: &Path, base: Option<&str>) -> Option<BTreeSet<String>> {
     if !is_git_repo(root) {
         return None;
     }
-    let changed = git_lines(root, &["diff", "--name-only", "HEAD"])?;
+    let reference = base.unwrap_or("HEAD");
+    let changed = git_lines(root, &["diff", "--name-only", reference])?;
     let untracked = git_lines(root, &["ls-files", "--others", "--exclude-standard"])?;
     Some(
         changed
@@ -405,11 +468,17 @@ fn git_raw(root: &Path, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn assumption_count(root: &Path, all: bool, changed: Option<&BTreeSet<String>>) -> usize {
+fn assumption_count(
+    root: &Path,
+    all: bool,
+    changed: Option<&BTreeSet<String>>,
+    base: Option<&str>,
+) -> usize {
     if all || changed.is_none() {
         return count_assumptions_in_workspace(root);
     }
-    let mut total = git_raw(root, &["diff", "--unified=0", "--no-color", "HEAD"])
+    let reference = base.unwrap_or("HEAD");
+    let mut total = git_raw(root, &["diff", "--unified=0", "--no-color", reference])
         .map(|diff| count_added_assumptions(&diff))
         .unwrap_or(0);
     let untracked = git_lines(root, &["ls-files", "--others", "--exclude-standard"])
@@ -439,12 +508,21 @@ fn function_scope_changed(changed: &BTreeSet<String>, key: &str) -> bool {
     key.rsplit_once("::").is_some_and(|(path, _)| changed.contains(path))
 }
 
-fn print_report(errors: &[Finding], warnings: &[Finding], assumptions: usize) -> ExitCode {
+fn print_report(
+    errors: &[Finding],
+    warnings: &[Finding],
+    assumptions: usize,
+    empty_incremental: bool,
+) -> ExitCode {
     for warning in warnings {
         eprintln!("{}", format_finding("WARN", warning));
     }
     let code = if errors.is_empty() {
-        println!("OK");
+        if empty_incremental {
+            println!("OK (0 files checked; use --all in CI)");
+        } else {
+            println!("OK");
+        }
         ExitCode::SUCCESS
     } else {
         for error in errors {
@@ -458,8 +536,8 @@ fn print_report(errors: &[Finding], warnings: &[Finding], assumptions: usize) ->
     code
 }
 
-fn run_baseline() -> ExitCode {
-    match write_baseline() {
+fn run_baseline(allow_raise: bool) -> ExitCode {
+    match write_baseline(allow_raise) {
         Ok(summary) => {
             println!("{summary}");
             ExitCode::SUCCESS
@@ -468,7 +546,7 @@ fn run_baseline() -> ExitCode {
     }
 }
 
-fn write_baseline() -> Result<String, String> {
+fn write_baseline(allow_raise: bool) -> Result<String, String> {
     let root = env::current_dir()
         .map_err(|error| format!("cannot determine current directory: {error}"))?;
     let path = root.join(CONFIG_FILE);
@@ -492,6 +570,13 @@ fn write_baseline() -> Result<String, String> {
     };
     let scan = scan_workspace(&root, &generated);
     let config = baseline_from_scan(&scan, generated, limits);
+    if !allow_raise {
+        if let Some(previous) = &existing {
+            if let Some(error) = raise_refusal(previous, &config) {
+                return Err(error);
+            }
+        }
+    }
     config.save(&path)?;
     Ok(format!(
         "Wrote {CONFIG_FILE}: {} file(s), {} function(s), and {} markdown file(s) grandfathered.",

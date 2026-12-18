@@ -4,7 +4,7 @@
 
 ## What It Does
 
-- **Size ratchets** — 600-line source files, 80-line functions, and 250-line Markdown documents. Existing debt can be grandfathered, but every cap may only shrink.
+- **Size ratchets** — 600-line source files, 80-line functions, and 250-line Markdown documents. Existing debt can be grandfathered, but every cap may only shrink: `check` fails on any cap increase and `baseline` refuses raises without `--allow-raise`.
 - **Architecture scaffolding** — `agent-guard init` writes `AGENTS.md`, `CLAUDE.md`, repository rules, a pre-commit hook, app directories, and an initial baseline.
 - **Spec mirror checks** — optional (off by default): every primary source file can require a matching document under `spec/`, so behavior and documentation stay aligned.
 - **Versioned preset sync** — managed Markdown presets carry a version header and can be pulled from GitHub without embedding rules in the binary.
@@ -89,7 +89,7 @@ Running `agent-guard` without a subcommand is the same as `agent-guard check`.
 | Handoff log | Off (opt-in) | Requires `.agents/handoff.md` when `enforce_handoff = true` |
 | Managed presets | `--sync` or auto | Pulls newer GitHub preset Markdown files before checks |
 
-By default, `check` scans only git-changed and untracked files (falling back to a full scan outside Git); pass `--all` to scan the entire repository. The checker honors `.gitignore`, skips common vendored directories, treats a missing `.file-sizes.json` as empty legacy caps, and exits with code `1` when any error remains.
+By default, `check` scans only git-changed and untracked files (falling back to a full scan outside Git); pass `--all` to scan the entire repository, or `--base <ref>` (for example `--base origin/main`) to inspect files changed since that ref and compare `.file-sizes.json` against it. In CI, run `agent-guard check --all`. The checker honors `.gitignore`, skips common vendored directories, treats a missing `.file-sizes.json` as empty legacy caps, and exits with code `1` when any error remains.
 
 ### Diagnostic Contract
 
@@ -100,8 +100,8 @@ Text output uses one terse line per finding:
 ```
 
 - `FAIL` lines fail the check (`1`); `WARN` lines are non-blocking and still exit `0`.
-- Rule IDs include `file_lines`, `fn_lines`, `md_lines`, `md_in_src`, `spec_mirror`, `ratchet`, `parse_error`, `claude_pointer`, `handoff`, and `preset`.
-- A clean pass with zero `[ASSUMPTION]` markers prints exactly `OK` to stdout with empty stderr; findings print to stderr.
+- Rule IDs include `file_lines`, `fn_lines`, `md_lines`, `md_in_src`, `spec_mirror`, `ratchet`, `ratchet_raise`, `parse_error`, `claude_pointer`, `handoff`, and `preset`.
+- A clean pass with zero `[ASSUMPTION]` markers prints `OK` to stdout with empty stderr; an incremental pass that selected zero files prints `OK (0 files checked; use --all in CI)` instead. Findings print to stderr.
 - Only supported source files are scanned; `spec/`, `docs/`, `tests/`, Markdown, `.agents/`, `.agents.exm/`, `agent-guard.toml`, and `.file-sizes.json` are ignored.
 - Incremental scans count added diff lines plus untracked source files; `--all` scans repository-wide source files.
 - When observations are positive, one trailing stderr line is appended without changing the exit code:
@@ -141,17 +141,17 @@ Text output uses one terse line per finding:
 
 Writes governance files, hooks, app directories, a skill, and the initial baseline. `--apps` enables multi-app mode; `--force` overwrites existing scaffold files. `init` caches the latest `agents-exm.zip` GitHub release asset under `~/.agent-guard/cache/`, refreshes it only when the cache is missing or its release tag differs, and unpacks it into `.agents/` (mapping `agent-guard.toml.exm` to `./agent-guard.toml` and skipping existing files unless `--force` is set). It then prints a copy-paste prompt for `.agents/init.md`, or with `--run` launches the first available `opencode`, `claude`, or `codex` CLI with the prompt.
 
-### `agent-guard check [--all] [--sync] [--json]`
+### `agent-guard check [--all] [--base <ref>] [--sync] [--json]`
 
-Runs the size ratchet and every architecture policy check. By default it scans only git-changed and untracked files; `--all` scans the whole repository. Passing text output is exactly `OK` with zero assumptions; findings print `FAIL`/`WARN` lines matching `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`, and assumptions append one `INFO assumptions <N> → ...` line. `--sync` pulls newer presets first; explicit sync failures fail the check, while automatic sync failures warn and continue offline. `--json` emits unchanged `passed`, `errors`, `warnings`, and `messages`.
+Runs the size ratchet and every architecture policy check. By default it scans only git-changed and untracked files; `--all` scans the whole repository and `--base <ref>` inspects files changed since that ref. `check` compares `.file-sizes.json` against `HEAD` (or `--base <ref>`) and fails with `ratchet_raise` when any existing cap increased. Passing text output is `OK` with zero assumptions (or `OK (0 files checked; use --all in CI)` when an incremental scan selected zero files); findings print `FAIL`/`WARN` lines matching `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`, and assumptions append one `INFO assumptions <N> → ...` line. `--sync` pulls newer presets first; explicit sync failures fail the check, while automatic sync failures warn and continue offline. `--json` emits unchanged `passed`, `errors`, `warnings`, and `messages`.
 
 ### `agent-guard count <paths> [--json]` / `countline`
 
 Measures Markdown, source, and other text files against effective limits and ratchet caps. `countline` is an alias. It exits `0` when every target is readable, even when a budget is `OVER`.
 
-### `agent-guard baseline`
+### `agent-guard baseline [--allow-raise]`
 
-Snapshots current over-limit entries as shrink-only caps. Existing `generated` entries are preserved. Use it only for intentional legacy debt; new code must stay within the default limits.
+Snapshots current over-limit entries as shrink-only caps. Existing `generated` entries are preserved. It refuses to raise any existing cap unless `--allow-raise` is explicitly passed. Use it only for intentional legacy debt; new code must stay within the default limits.
 
 ### `agent-guard update [--dry-run]`
 
@@ -207,7 +207,7 @@ spec_dir = "spec"
 - `caps.markdown`: Markdown paths allowed to exceed the doc limit.
 - `generated`: paths excluded from scanning entirely.
 
-All caps are shrink-only. A cap that is no longer necessary must be removed.
+All caps are shrink-only. `check` fails when any existing cap is raised relative to `HEAD` or `--base <ref>`, and `baseline` refuses raises unless `--allow-raise` is passed. A cap that is no longer necessary must be removed.
 
 ## Agent Skill
 
@@ -221,6 +221,8 @@ cargo test
 cargo build --release
 cargo run -- check --all
 ```
+
+CI runs the test suite and `agent-guard check --all` (see `.github/workflows/ci.yml`).
 
 Keep source files under 600 lines, functions under 80 lines, and Markdown files at most 250 lines. Every primary source file needs a matching `spec/` mirror. Update the mirror when behavior changes.
 

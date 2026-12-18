@@ -2,6 +2,30 @@
 
 Keep the three most recent entries. Prepend new entries at the top.
 
+## [2026-12-18 12:00] v0.1.4 hardening batch 1 - Verified
+
+**Changed Files**:
+- `src/ratchet.rs`: added `CapRaise`, `cap_raises`, and `raise_refusal` for shrink-only cap-raise detection and baseline refusal.
+- `src/main.rs`: added `check --base <ref>` change scoping and cap comparison, `baseline --allow-raise` refusal, and the zero-file incremental `OK (0 files checked; use --all in CI)` message; assumption diffs honor `--base`.
+- `tests/hardening.rs` (new), `tests/check_modes.rs`: six hardening regressions and zero-file expectation updates.
+- `.github/workflows/ci.yml` (new): CI runs `cargo test --locked` and `agent-guard check --all`.
+- `Cargo.toml`, `Cargo.lock`: bumped the crate version from `0.1.3` to `0.1.4`.
+- `spec/main.md`, `spec/ratchet.md`, `README.md`, `AGENTS.md`: synced contracts, CLI docs, and workflow map.
+
+**Decisions**:
+- Cap-raise checks compare `.file-sizes.json` against `--base` (default `HEAD`); lowering, removing, and adding caps are allowed.
+- Incremental scans use `git diff --name-only <ref>` plus untracked files; zero selected files prints the CI hint in text mode only, leaving JSON unchanged.
+- `baseline` refuses cap increases unless `--allow-raise` is passed.
+
+**Guard Status**:
+- `cargo check --all-targets`: passed.
+- `cargo test`: 19 unit + 19 check_modes + 25 cli + 6 hardening + 9 init_agent_exm + 1 self_check tests passed (79 total).
+- `cargo run -- check --all`: `OK`.
+
+**Next Step / Traps**:
+- P0-3, P0-4, and P0-5 remain pending for later batches.
+- Changes are uncommitted; stage explicit paths when asked to commit.
+
 ## [2026-12-16 13:00] Cached agents-exm init flow - Verified
 
 **Changed Files**:
@@ -44,25 +68,4 @@ Keep the three most recent entries. Prepend new entries at the top.
 **Next Step / Traps**:
 - `agent-guard update` now treats the local preset headers as version `0.1.1`.
 - Remind the user to commit; this repository does not commit automatically.
-
-## [2026-12-16 12:00] JIT spec loading and repository map - Verified
-
-**Changed Files**:
-- `src/templates.rs`: added JIT spec-loading guidance, a Repository Map, and helper builders for generated `AGENTS.md`.
-- `AGENTS.md`: added the JIT section and replaced the layout table with a module-level Repository Map.
-- `spec/templates.md`: documented the new `agents_template` flow and helpers.
-- `tests/cli.rs`: verified generated JIT and Repository Map sections for single- and multi-app init.
-
-**Decisions**:
-- Generated repositories must load mirrored specs on demand instead of bulk-reading `spec/`.
-- The Repository Map remains the single routing table; per-app rows are generated from `AppConfig`.
-- Root `AGENTS.md` routes each source module to its `spec/<module>.md` mirror.
-
-**Guard Status**:
-- `cargo test`: 12 unit + 25 CLI + 1 self-check tests passed.
-- `cargo run -- check`: pass with zero warnings.
-
-**Next Step / Traps**:
-- Keep generated `AGENTS.md` under 100 lines when adding new sections.
-- Do not bulk-read `spec/`; load only the mirrored spec for the target module.
 

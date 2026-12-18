@@ -41,6 +41,7 @@ Never scan or read the entire `spec/` directory upfront. Load mirrored specs str
 | `.file-sizes.json` | Shrink-only ratchet caps |
 | `.agents/rules.md` | Universal engineering, size-ratchet, and workflow rules |
 | `.agents/handoff.md` | Dual-track architectural decisions and rolling session handoff log |
+| `.github/workflows/ci.yml` | CI tests and `agent-guard check --all` |
 | `.github/workflows/release.yml` | Tag-driven release builds |
 
 ## AI Routing Table

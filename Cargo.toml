@@ -1,6 +1,6 @@
 [package]
 name = "agent-guard"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 description = "A standalone CLI that scaffolds and enforces repository architecture guards"
 
