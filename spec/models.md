@@ -40,8 +40,8 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 - **Input Format**: Lowercase TOML string: `off`, `warn`, or `error`.
 - **Output Format**: Enforcement level for the spec mirror check.
 - **Brief Process**:
-  - `Off` skips the check.
-  - `Warn` records warnings without failing; it is the default.
+  - `Off` skips the check and is the default.
+  - `Warn` records warnings without failing.
   - `Error` records failures.
 - **Helper Functions**: None.
 
@@ -64,22 +64,21 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 
 ### `AgentGuardConfig`
 - **Input Format**: Deserialized from `agent-guard.toml`; missing fields use defaults.
-- **Output Format**: Thresholds, policy flags, spec mode, presets, and app list.
+- **Output Format**: Thresholds, policy flags, spec mode, handoff flag, presets, and app list.
 - **Brief Process**:
   - Default thresholds to 600, 80, and 250.
-  - Default pointer and pure-source checks to enabled and spec mode to `warn`.
-  - Default presets to `PresetsConfig::default()`.
-  - Treat an empty app list as the root single-app layout.
+  - Default pointer and pure-source checks to enabled, spec mode to `off`, and handoff to `false`.
+  - Accept `handoff` and `handoff_check` as aliases for `enforce_handoff`.
+  - Default presets to `PresetsConfig::default()` and treat an empty app list as the root app.
 - **Helper Functions**: `load`, `load_or_default`, `limits`, `effective_apps`.
 
 ### `Finding`
 - **Input Format**: Rule label, optional repository-relative path, and message.
-- **Output Format**: Serializable structured diagnostic for text and JSON reports.
+- **Output Format**: Serializable structured diagnostic for JSON reports and terse text lines.
 - **Brief Process**:
   - Store `rule`, optional `path`, and `message`.
-  - Render as `[RULE] path: message` or `[RULE] message`.
   - Omit `path` from JSON when it is `None`.
-- **Helper Functions**: `Finding::new`, `Finding::format`.
+- **Helper Functions**: `Finding::new`.
 
 ### `Violation`
 - **Input Format**: Failure kind, metric scope, key, current size, cap, and limit.
@@ -148,14 +147,6 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
   - Keep the optional path.
 - **Helper Functions**: None.
 
-### `Finding::format() -> String`
-- **Input Format**: Stored rule, optional path, and message.
-- **Output Format**: `[RULE] path: message` or `[RULE] message`.
-- **Brief Process**:
-  - Include the path when present.
-  - Omit the path segment when absent.
-- **Helper Functions**: None.
-
 ### `Violation::new(kind, scope, key, current, cap, limit) -> Self`
 - **Input Format**: Failure metadata and optional sizes.
 - **Output Format**: Populated `Violation`.
@@ -179,10 +170,11 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 
 ### `Violation::detail() -> String`
 - **Input Format**: The violation's kind, scope, key, and sizes.
-- **Output Format**: Explanation without the rule prefix or key.
+- **Output Format**: Terse reason without the rule prefix or key.
 - **Brief Process**:
-  - Use `non-blank lines` for files and `lines` for functions and markdown.
-  - Explain the limit breach, cap breach, or required cap cleanup.
+  - Render new breaches as `<current> lines (max <limit>)`.
+  - Render growth as `<current> lines (cap <cap>)`.
+  - Render stale caps with current size or missing-entry wording.
 - **Helper Functions**: None.
 
 ### `Violation::finding() -> Finding`

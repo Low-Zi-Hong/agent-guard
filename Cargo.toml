@@ -1,6 +1,6 @@
 [package]
 name = "agent-guard"
-version = "0.1.1"
+version = "0.1.3"
 edition = "2024"
 description = "A standalone CLI that scaffolds and enforces repository architecture guards"
 
@@ -11,6 +11,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
 ureq = { version = "2", features = ["tls"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.release]
 lto = true

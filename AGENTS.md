@@ -29,6 +29,7 @@ Never scan or read the entire `spec/` directory upfront. Load mirrored specs str
 | `src/init.rs` | Governance scaffolding, Git hooks, skill, and baseline setup (`spec/init.md`) |
 | `src/templates.rs` | English starter templates and template builders (`spec/templates.md`) |
 | `src/presets.rs` | Managed preset version comparison and GitHub synchronization (`spec/presets.md`) |
+| `src/agent_exm.rs` | `agents-exm.zip` release cache, safe unpack, prompt, and local agent launch (`spec/agent_exm.md`) |
 | `src/count.rs` | File, function, and Markdown budget counter (`spec/count.md`) |
 | `src/scanner.rs` | Ignore-aware workspace walker and line/function counters (`spec/scanner.md`) |
 | `src/checks.rs` | Pointer, pure-source, and spec-mirror policy checks (`spec/checks.md`) |
@@ -49,7 +50,7 @@ Never scan or read the entire `spec/` directory upfront. Load mirrored specs str
 
 ## Project Overview
 
-`agent-guard` is a Rust CLI that scaffolds and enforces the standardized repository architecture. `init` writes governance files, app directories, hooks, a skill, and a baseline. `count` measures file and function budgets with text or JSON output. `check` runs the size ratchet plus the `CLAUDE.md` pointer, pure-source, and spec-mirror checks, with optional JSON output. `update` pulls newer managed preset Markdown files from GitHub.
+`agent-guard` is a Rust CLI that scaffolds and enforces the standardized repository architecture. `init` writes governance files, app directories, hooks, a skill, and a baseline. `count` measures file and function budgets with text or JSON output. `check` runs the size ratchet plus the `CLAUDE.md` pointer, pure-source, and opt-in spec-mirror/handoff checks; it scans changed/untracked files by default, prints terse `OK` or one line per issue, and supports `--all` and `--json`. `update` pulls newer managed preset Markdown files from GitHub.
 
 ## Commands
 
@@ -58,8 +59,10 @@ cargo build --release        # Build the release binary
 cargo run -- init            # Scaffold a single-app repository
 cargo run -- init --apps backend,web,admin
 cargo run -- init --force    # Overwrite existing scaffold files
+cargo run -- init --run      # Scaffold, unpack cached templates, and run a detected agent CLI
 cargo run -- count src --json
-cargo run -- check           # Run ratchet and architecture checks
+cargo run -- check           # Run incremental ratchet and policy checks
+cargo run -- check --all     # Scan the entire repository
 cargo run -- check --json    # Emit machine-readable check findings
 cargo run -- check --sync    # Pull newer presets, then run checks
 cargo run -- update --dry-run
@@ -74,6 +77,8 @@ cargo run -- baseline        # Refresh shrink-only caps
 - Keep new guards modular; keep files and functions below their limits.
 - Update the matching `spec/` mirror when a function's behavior changes.
 - Use English for code, comments, docs, CLI messages, and generated templates.
+- Never minify or collapse lines (including CSS/HTML) to satisfy limits; CSS/HTML/static assets are excluded from line caps.
+- Run `agent-guard check` once before finishing; if terminal execution is disabled, report that checks were not run.
 - Stage explicit file paths only; never use `git add .`.
 - Do not commit unless asked, use the repository's commit convention, and never bypass hooks.
 

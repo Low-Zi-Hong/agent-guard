@@ -28,6 +28,8 @@ static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 struct TestRepo {
     root: PathBuf,
+    home: PathBuf,
+    api_url: String,
 }
 
 impl TestRepo {
@@ -38,9 +40,16 @@ impl TestRepo {
             .as_nanos();
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let pid = std::process::id();
-        let root = std::env::temp_dir().join(format!("agent-guard-test-{pid}-{nanos}-{id}"));
+        let base = std::env::temp_dir();
+        let root = base.join(format!("agent-guard-test-{pid}-{nanos}-{id}"));
+        let home = base.join(format!("agent-guard-test-{pid}-{nanos}-{id}-home"));
         fs::create_dir_all(&root).expect("cannot create temporary repository");
-        Self { root }
+        fs::create_dir_all(&home).expect("cannot create temporary home");
+        Self {
+            root,
+            home,
+            api_url: closed_api_url(),
+        }
     }
 
     fn path(&self, relative: &str) -> PathBuf {
@@ -63,6 +72,9 @@ impl TestRepo {
         Command::new(env!("CARGO_BIN_EXE_agent-guard"))
             .args(args)
             .current_dir(&self.root)
+            .env("HOME", &self.home)
+            .env("USERPROFILE", &self.home)
+            .env("GITHUB_API_URL", &self.api_url)
             .output()
             .expect("cannot execute agent-guard")
     }
@@ -71,7 +83,19 @@ impl TestRepo {
 impl Drop for TestRepo {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
+        let _ = fs::remove_dir_all(&self.home);
     }
+}
+
+fn closed_api_url() -> String {
+    let listener =
+        std::net::TcpListener::bind("127.0.0.1:0").expect("cannot bind a loopback port");
+    let port = listener
+        .local_addr()
+        .expect("cannot read the loopback address")
+        .port();
+    drop(listener);
+    format!("http://127.0.0.1:{port}")
 }
 
 fn valid_repo() -> TestRepo {
@@ -127,7 +151,8 @@ fn check_passes_on_scaffolded_repository() {
     let repo = valid_repo();
     let output = repo.run(&["check"]);
     assert_passes(&output);
-    assert_contains(&stdout(&output), "agent-guard check passed");
+    assert_eq!(stdout(&output).trim(), "OK");
+    assert_eq!(stderr(&output), "");
 }
 
 #[test]
@@ -137,12 +162,13 @@ fn check_is_the_default_command() {
 }
 
 #[test]
-fn check_requires_the_baseline_file() {
+fn check_without_baseline_passes_when_within_limits() {
     let repo = valid_repo();
     repo.remove(".file-sizes.json");
     let output = repo.run(&["check"]);
-    assert_fails(&output);
-    assert_contains(&stderr(&output), "[RATCHET]");
+    assert_passes(&output);
+    assert_eq!(stdout(&output).trim(), "OK");
+    assert_eq!(stderr(&output), "");
 }
 
 #[test]
@@ -151,7 +177,8 @@ fn check_rejects_a_wrong_claude_pointer() {
     repo.write("CLAUDE.md", "Read the docs.\n");
     let output = repo.run(&["check"]);
     assert_fails(&output);
-    assert_contains(&stderr(&output), "[CLAUDE]");
+    assert_contains(&stderr(&output), "CLAUDE.md:");
+    assert_contains(&stderr(&output), "write the exact one-line pointer");
 }
 
 #[test]
@@ -160,8 +187,8 @@ fn check_rejects_markdown_inside_source() {
     repo.write("src/notes.md", "# Notes\n");
     let output = repo.run(&["check"]);
     assert_fails(&output);
-    assert_contains(&stderr(&output), "[SRC]");
-    assert_contains(&stderr(&output), "src/notes.md");
+    assert_contains(&stderr(&output), "src/notes.md:");
+    assert_contains(&stderr(&output), "move Markdown files out of the source directory");
 }
 
 #[test]
@@ -170,8 +197,9 @@ fn check_warns_about_a_missing_spec_mirror() {
     repo.remove("spec/lib.md");
     let output = repo.run(&["check"]);
     assert_passes(&output);
+    assert_eq!(stdout(&output).trim(), "OK");
     assert_contains(&stderr(&output), "warning:");
-    assert_contains(&stderr(&output), "[SPEC]");
+    assert_contains(&stderr(&output), "src/lib.rs: missing mirrored spec");
 }
 
 #[test]
@@ -181,7 +209,7 @@ fn check_fails_about_a_missing_spec_mirror_in_error_mode() {
     repo.remove("spec/lib.md");
     let output = repo.run(&["check"]);
     assert_fails(&output);
-    assert_contains(&stderr(&output), "[SPEC]");
+    assert_contains(&stderr(&output), "src/lib.rs: missing mirrored spec");
 }
 
 #[test]
@@ -320,7 +348,7 @@ fn check_sync_without_configured_presets_stays_offline() {
     let repo = valid_repo();
     let output = repo.run(&["check", "--sync"]);
     assert_passes(&output);
-    assert_contains(&stdout(&output), "agent-guard check passed");
+    assert_eq!(stdout(&output).trim(), "OK");
 }
 
 #[test]

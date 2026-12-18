@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use crate::agent_exm;
 use crate::models::{
     AgentGuardConfig, AppConfig, Config, Limits, AGENT_CONFIG_FILE, CLAUDE_POINTER, CONFIG_FILE,
 };
@@ -19,6 +20,7 @@ use crate::templates::{
 pub struct InitOptions {
     pub apps: Vec<String>,
     pub force: bool,
+    pub run: bool,
 }
 
 /// Scaffold governance files, app directories, hooks, and the initial baseline.
@@ -28,9 +30,11 @@ pub fn run(options: &InitOptions) -> Result<(), String> {
     let project = project_name(&root);
     let apps = build_apps(&options.apps, &project)?;
     let mut log = Vec::new();
+    let mut init_md_ready = false;
     let result = (|| -> Result<(), String> {
         scaffold_governance(&root, &project, &apps, options.force, &mut log)?;
         scaffold_apps(&root, &apps, options.force, &mut log)?;
+        init_md_ready = agent_exm::prepare(&root, options.force, &mut log)?;
         configure_git_hooks(&root, &mut log);
         initialize_baseline(&root, options.force, &mut log)?;
         Ok(())
@@ -38,7 +42,23 @@ pub fn run(options: &InitOptions) -> Result<(), String> {
     for line in log {
         println!("{line}");
     }
-    result
+    result?;
+    finish_agent_handoff(&root, init_md_ready, options.run)
+}
+
+fn finish_agent_handoff(root: &Path, init_md_ready: bool, run: bool) -> Result<(), String> {
+    if !init_md_ready {
+        if run {
+            return Err("cannot run agent: .agents/init.md is not available".to_string());
+        }
+        return Ok(());
+    }
+    if run {
+        agent_exm::run_agent(root)
+    } else {
+        agent_exm::print_prompt();
+        Ok(())
+    }
 }
 
 fn project_name(root: &Path) -> String {

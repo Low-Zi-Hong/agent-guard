@@ -2,6 +2,31 @@
 
 Keep the three most recent entries. Prepend new entries at the top.
 
+## [2026-12-16 13:00] Cached agents-exm init flow - Verified
+
+**Changed Files**:
+- `Cargo.toml`, `Cargo.lock`: added `zip` 2.6.1 (deflate only) for release archive extraction.
+- `src/agent_exm.rs` (new): caches `agents-exm.zip` under `~/.agent-guard/cache/`, checks the latest release by `tag_name`, extracts into `.agents/` (mapping `agent-guard.toml.exm` to `./agent-guard.toml`), prints the `.agents/init.md` prompt, and launches detected `opencode`/`claude`/`codex` CLIs.
+- `src/init.rs`, `src/main.rs`: added `init --run`, cached extraction before baseline scanning, and prompt/agent handoff.
+- `spec/agent_exm.md` (new), `spec/init.md`, `spec/main.md`: mirrored contracts for the cache, extraction, and CLI flag.
+- `AGENTS.md`, `README.md`: documented the new module and init behavior.
+- `tests/cli.rs`, `tests/init_agent_exm.rs`: hermetic init environment plus 9 cached-release/extraction/prompt/`--run` integration tests.
+
+**Decisions**:
+- Freshness compares only the cached release `tag_name`; metadata lives in `agents-exm.json`.
+- Archive extraction rejects unsafe entries/symlinks, caps archive/extracted sizes, skips existing targets unless `--force`, and maps `agent-guard.toml.exm` to the project root.
+- Release-check failures warn and fall back to a stale cache or skip extraction; `init` still succeeds offline.
+- `--run` detects `opencode run`, `claude -p`, then `codex exec` on `PATH` (Windows `.cmd`/`.bat` via `ComSpec /C`).
+
+**Guard Status**:
+- `cargo test`: 16 unit + 25 CLI + 9 init_agent_exm + 1 self-check tests passed.
+- `cargo run -- check`: passed with zero warnings.
+- `.file-sizes.json` caps remain empty.
+
+**Next Step / Traps**:
+- The release asset must stay named `agents-exm.zip` with `init.md` at the archive root.
+- Keep generated `.agents/init.md` within the Markdown line budget.
+
 ## [2026-12-16 12:30] Version bump to 0.1.1 - Verified
 
 **Changed Files**:
@@ -41,28 +66,3 @@ Keep the three most recent entries. Prepend new entries at the top.
 - Keep generated `AGENTS.md` under 100 lines when adding new sections.
 - Do not bulk-read `spec/`; load only the mirrored spec for the target module.
 
-## [2026-12-15 18:30] Public installers and release matrix - Verified
-
-**Changed Files**:
-- `.github/workflows/release.yml`: added macOS arm64/Intel targets, pinned `--locked`, and scoped release write permission to publishing.
-- `install.sh`: added the Linux/macOS installer with OS/arch detection, curl/wget fallback, PATH guidance, and executable install.
-- `install.ps1`: added the Windows installer with user PATH persistence and current-session PATH update.
-- `README.md`: rewrote for public users with install commands, a three-line AI prompt, CLI reference, and configuration.
-- `.agents.exm/rules.md`, `.agents.exm/init.md`: bumped preset headers from `0.0.1` to `0.1.0`.
-- `.gitignore`: ignored root-level `session-*.md` transcripts.
-- `session-ce8f82cd-88ec-4fb4-aa89-ed82e1b91a3c.md`: removed the tracked 11,317-line transcript (approved).
-- `.file-sizes.json`: restored to empty caps after the self-check baseline run.
-
-**Decisions**:
-- Releases publish exactly four assets: Windows x86_64, Linux musl x86_64, macOS arm64, and macOS x86_64.
-- Installers download the tagged `latest` asset; Linux arm64 fails with a build-from-source hint.
-- The README AI prompt is exactly three lines and tells agents not to weaken limits.
-
-**Guard Status**:
-- `cargo test`: 12 unit + 24 CLI + 1 self-check tests passed.
-- `cargo run -- check`: blocked by the session shell policy; `tests/self_check.rs` runs the same `baseline` + `check` flow and passed.
-- `git diff --check`: pass; `README.md` is 205 lines.
-
-**Next Step / Traps**:
-- Run `cargo run -- check` in an unrestricted shell if the exact invocation is required.
-- Do not commit local `session-*.md` transcripts; `.gitignore` now covers root-level files.

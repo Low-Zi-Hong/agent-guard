@@ -26,15 +26,24 @@ Runs architecture policy checks for the `CLAUDE.md` pointer, Markdown inside sou
 
 ## Functions
 
-### `run_policy_checks(root, config) -> PolicyReport`
+### `run_policy_checks(root, config, changed) -> PolicyReport`
 
-- **Input Format**: Workspace root and loaded `AgentGuardConfig`.
+- **Input Format**: Workspace root, loaded `AgentGuardConfig`, and optional changed relative paths.
 - **Output Format**: Combined errors and warnings from every policy check.
 - **Brief Process**:
   - Resolve the effective app list.
-  - Run the pointer, pure-source, and spec-mirror checks.
+  - Run pointer, pure-source, spec-mirror, and opt-in handoff checks with changed-file filtering.
   - Return the accumulated report.
-- **Helper Functions**: `check_claude_pointer`, `check_source_markdown`, `check_spec_mirrors`.
+- **Helper Functions**: `check_claude_pointer`, `check_source_markdown`, `check_spec_mirrors`, `check_handoff`, `is_selected`.
+
+### `is_selected(changed, relative) -> bool`
+
+- **Input Format**: Optional changed path set and relative path.
+- **Output Format**: `true` when full scope or the path is changed.
+- **Brief Process**:
+  - Return `true` when `changed` is `None`.
+  - Otherwise test membership in the changed path set.
+- **Helper Functions**: None.
 
 ### `PolicyViolation::finding() -> Finding`
 
@@ -45,35 +54,44 @@ Runs architecture policy checks for the `CLAUDE.md` pointer, Markdown inside sou
   - Copy the rule and message into the finding.
 - **Helper Functions**: `Finding::new`.
 
-### `check_claude_pointer(root, enabled, report)`
+### `check_claude_pointer(root, enabled, changed, report)`
 
-- **Input Format**: Workspace root, enforcement flag, and report.
+- **Input Format**: Workspace root, enforcement flag, changed path set, and report.
 - **Output Format**: Adds an error for a missing or mismatched pointer.
 - **Brief Process**:
-  - Skip when the check is disabled.
+  - Skip when disabled or when `CLAUDE.md` is outside the changed scope.
   - Read `CLAUDE.md` and trim whitespace.
   - Require exactly `CLAUDE_POINTER`.
-- **Helper Functions**: None.
+- **Helper Functions**: `is_selected`.
 
-### `check_source_markdown(root, apps, enabled, report)`
+### `check_source_markdown(root, apps, enabled, changed, report)`
 
-- **Input Format**: Workspace root, app list, enforcement flag, and report.
-- **Output Format**: Adds one error per Markdown file inside a source directory.
+- **Input Format**: Workspace root, app list, enforcement flag, changed path set, and report.
+- **Output Format**: Adds one error per selected Markdown file inside a source directory.
 - **Brief Process**:
   - Skip when the check is disabled.
   - Walk each app's `src_dir`.
-  - Report unreadable directories and every `.md` file.
-- **Helper Functions**: `collect_files`, `is_markdown`, `display_path`.
+  - Report unreadable directories and every selected `.md` file.
+- **Helper Functions**: `collect_files`, `is_markdown`, `display_path`, `is_selected`.
 
-### `check_spec_mirrors(root, apps, mode, report)`
+### `check_spec_mirrors(root, apps, mode, changed, report)`
 
-- **Input Format**: Workspace root, app list, spec mirror mode, and report.
+- **Input Format**: Workspace root, app list, spec mirror mode, changed path set, and report.
 - **Output Format**: Adds missing-mirror findings as warnings or errors.
 - **Brief Process**:
   - Skip when `mode` is `Off`; use errors only for `Error`.
-  - Walk each app's `src_dir` and keep primary source files.
+  - Walk each app's `src_dir` and keep selected primary source files.
   - Require `<spec_dir>/<relative-path>.md` for each source file.
-- **Helper Functions**: `collect_files`, `is_primary_source`, `display_path`, `push_spec`.
+- **Helper Functions**: `collect_files`, `is_primary_source`, `display_path`, `push_spec`, `is_selected`.
+
+### `check_handoff(root, enabled, changed, report)`
+
+- **Input Format**: Workspace root, handoff enforcement flag, changed path set, and report.
+- **Output Format**: Adds a `HANDOFF` error when an enabled handoff log is missing.
+- **Brief Process**:
+  - Skip when disabled or when `.agents/handoff.md` is outside the changed scope.
+  - Report a missing `.agents/handoff.md` file.
+- **Helper Functions**: `is_selected`.
 
 ### `push_spec(report, strict, violation)`
 

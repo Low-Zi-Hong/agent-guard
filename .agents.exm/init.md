@@ -1,4 +1,4 @@
-<!-- agent-guard-preset: init.md@0.1.1 -->
+<!-- agent-guard-preset: init.md@0.1.3 -->
 
 # Project Initialization Blueprint (agent-guard)
 
@@ -15,6 +15,7 @@ You are initializing a repository with standardized architecture guardrails. Exe
 | `src/checks.rs` | Pointer, pure-source, and spec-mirror checks |
 | `src/models.rs` | JSON and TOML configuration models |
 | `src/presets.rs` | Preset Markdown version comparison and GitHub pulling |
+| `src/agent_exm.rs` | Cached `agents-exm.zip` unpack, prompt, and agent launch |
 | `src/scanner.rs` | Ignore-aware walker and line/function counters |
 | `src/ratchet.rs` | Baseline construction and violation evaluation |
 | `src/templates.rs` | English starter templates |
@@ -45,7 +46,7 @@ Do not create `.claude/`, `.junie/`, `.cursor/`, or duplicate `AGENT.md` files. 
 This repository has no sub-applications. Mirror the crate directly:
 
 - Every primary `src/<module>.rs` must have `spec/<module>.md`.
-- Required mirrors: `main`, `init`, `checks`, `models`, `presets`, `scanner`, `ratchet`, and `templates`.
+- Required mirrors: `main`, `init`, `checks`, `models`, `presets`, `agent_exm`, `scanner`, `ratchet`, and `templates`.
 - Exclude test files and standalone helper/utility files from the mirror set.
 - Each primary function section must contain Input Format, Output Format, Brief Process (3-6 bullets), and Helper Functions.
 - Update the matching spec in the same task whenever behavior changes.
@@ -68,7 +69,8 @@ max_function_lines = 80
 max_markdown_lines = 250
 enforce_claude_pointer = true
 forbid_md_in_src = true
-spec_mirror_mode = "warn"
+spec_mirror_mode = "off"
+enforce_handoff = false
 
 [presets]
 repo = "Low-Zi-Hong/agent-guard"
@@ -86,7 +88,8 @@ src_dir = "src"
 spec_dir = "spec"
 ```
 
-- `spec_mirror_mode`: `"off"`, `"warn"` (default), or `"error"`.
+- `spec_mirror_mode`: `"off"` (default), `"warn"`, or `"error"`.
+- `enforce_handoff`: `false` by default; set `true` to require `.agents/handoff.md`.
 - Managed presets start with `<!-- agent-guard-preset: <name>@<x.y.z> -->`.
 - `agent-guard update [--dry-run]` pulls newer presets; `check --sync` pulls first.
 - An empty `[[apps]]` list means a single app rooted at `.` with `src/` and `spec/`.
@@ -94,9 +97,10 @@ spec_dir = "spec"
 
 ## Step 4: Verification & Handoff
 
-- Run `cargo build --release`, then `agent-guard init`, then `agent-guard check`.
+- Run `cargo build --release`, then `agent-guard init`, then `agent-guard check --all` once before finishing.
 - Run `agent-guard update --dry-run` to confirm preset versions without writing.
-- Confirm every `.md` is <= 250 lines, every source file <= 600 lines, and every function <= 80 lines.
+- Confirm every `.md` is <= 250 lines, every source file <= 600 lines, and every function <= 80 lines. Never minify or collapse lines (including CSS/HTML) to satisfy limits; CSS, HTML, and static assets are excluded from line caps.
+- If terminal execution is disabled, report that checks were not run; never claim they passed.
 - Confirm `CLAUDE.md` trims to the exact pointer line.
 - Confirm `src/` contains no `.md` files and every primary source file has a `spec/` mirror.
 - Prepend a handoff entry: `## [YYYY-MM-DD HH:MM] <Scope> - <Status>` with Changed Files, Decisions, Guard Status, and Next Step / Traps.

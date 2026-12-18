@@ -77,8 +77,8 @@ impl Config {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SpecMirrorMode {
-    Off,
     #[default]
+    Off,
     Warn,
     Error,
 }
@@ -173,6 +173,8 @@ pub struct AgentGuardConfig {
     pub enforce_claude_pointer: bool,
     pub forbid_md_in_src: bool,
     pub spec_mirror_mode: SpecMirrorMode,
+    #[serde(alias = "handoff", alias = "handoff_check")]
+    pub enforce_handoff: bool,
     pub presets: PresetsConfig,
     pub apps: Vec<AppConfig>,
 }
@@ -185,7 +187,8 @@ impl Default for AgentGuardConfig {
             max_markdown_lines: MAX_MARKDOWN_LINES,
             enforce_claude_pointer: true,
             forbid_md_in_src: true,
-            spec_mirror_mode: SpecMirrorMode::Warn,
+            spec_mirror_mode: SpecMirrorMode::Off,
+            enforce_handoff: false,
             presets: PresetsConfig::default(),
             apps: Vec::new(),
         }
@@ -269,13 +272,6 @@ impl Finding {
         }
     }
 
-    /// Render a single-line diagnostic for the terminal.
-    pub fn format(&self) -> String {
-        match &self.path {
-            Some(path) => format!("[{}] {}: {}", self.rule, path, self.message),
-            None => format!("[{}] {}", self.rule, self.message),
-        }
-    }
 }
 
 /// One actionable ratchet failure.
@@ -329,27 +325,27 @@ impl Violation {
 
     /// Explain the breach without the rule prefix or key.
     pub fn detail(&self) -> String {
-        let unit = match self.scope {
-            Scope::File => "non-blank lines",
-            Scope::Function | Scope::Markdown => "lines",
-        };
         match self.kind {
             ViolationKind::New => format!(
-                "{} {unit} exceeds the {} limit",
+                "{} lines (max {})",
                 self.current.unwrap_or_default(),
                 self.limit
             ),
             ViolationKind::Grew => format!(
-                "{} {unit} exceeds its recorded cap of {}",
+                "{} lines (cap {})",
                 self.current.unwrap_or_default(),
                 self.cap.unwrap_or_default()
             ),
             ViolationKind::Stale => match self.current {
                 Some(current) => format!(
-                    "{current} {unit} is within the {} limit; remove this cap from {CONFIG_FILE}",
+                    "stale cap {} (now {current} lines, max {})",
+                    self.cap.unwrap_or_default(),
                     self.limit
                 ),
-                None => format!("no longer found; remove this cap from {CONFIG_FILE}"),
+                None => format!(
+                    "stale cap {} (entry no longer found)",
+                    self.cap.unwrap_or_default()
+                ),
             },
         }
     }

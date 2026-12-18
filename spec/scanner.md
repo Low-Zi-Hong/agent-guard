@@ -41,9 +41,17 @@ Walks the workspace with `ignore::WalkBuilder` (so `.gitignore` is honored), mea
 - **Input Format**: Workspace root and generated path map.
 - **Output Format**: Populated `ScanResult`; walk errors and unreadable files are skipped.
 - **Brief Process**:
+  - Delegate to `scan_workspace_filtered` with no changed-file restriction.
+- **Helper Functions**: `scan_workspace_filtered`.
+
+### `scan_workspace_filtered(root, generated, changed) -> ScanResult`
+
+- **Input Format**: Workspace root, generated path map, and optional set of changed relative paths.
+- **Output Format**: Populated `ScanResult` for every visited matching file.
+- **Brief Process**:
   - Build a hidden-inclusive walker with Git ignore filters.
   - Filter out common vendor/build directories and symlinks.
-  - Skip `generated` paths and unsupported extensions.
+  - Skip `generated` paths, unselected relative paths, and unsupported extensions.
   - Read UTF-8 text files and delegate to `scan_file`.
 - **Helper Functions**: `keep_entry`, `relative_path`, `file_extension`, `scan_file`.
 
@@ -95,31 +103,33 @@ Walks the workspace with `ignore::WalkBuilder` (so `.gitignore` is honored), mea
   - Shared by workspace scanning and directory counting.
 - **Helper Functions**: None.
 
-### `clean_lines(lines, allow_lifetime) -> Vec<String>`
+### `clean_lines(lines, extension) -> Vec<String>`
 
-- **Input Format**: Raw source lines and whether lifetimes are valid (Rust).
+- **Input Format**: Raw source lines and the lowercase source extension.
 - **Output Format**: Comment-free lines with quoted contents removed.
 - **Brief Process**:
   - Feed each line through one stateful `Cleaner`.
   - Remove `//` comments, `#` comments, and block comments.
   - Replace strings with empty quoted literals.
-  - Preserve Rust lifetimes instead of treating them as quotes.
+  - Preserve Rust lifetimes and track JS/TS regex literals without quote leakage.
 - **Helper Functions**: `Cleaner::clean_line`, `is_char_literal`.
 
 ### `Cleaner::clean_line(line) -> String`
 
-- **Input Format**: One raw line plus accumulated comment/quote state.
+- **Input Format**: One raw line plus accumulated comment, quote, and regex state.
 - **Output Format**: Cleaned line for brace and keyword analysis.
 - **Brief Process**:
   - Continue block comments and multi-line template strings across lines.
   - Break at line comments outside strings.
-  - Detect char literals only when a closing quote is plausible.
-  - Keep punctuation needed for brace tracking.
-- **Helper Functions**: `is_char_literal`.
+  - Start regex literals only after allowed keywords or operators; otherwise treat `/` as division.
+  - Skip escapes and `[...]` classes inside regex literals; replace closed regexes with `""`.
+  - Detect char literals only when a closing quote is plausible and keep brace punctuation.
+- **Helper Functions**: `is_char_literal`, `block_comment_step`, `quote_step`, `single_quote_step`, `regex_step`, `finish_word`, `is_regex_operator`.
 
 ## Detection Notes
 
 - Supported source extensions: `.rs`, `.php`, `.ts`, `.tsx`, `.js`, `.jsx`, `.astro`, `.py`.
+- CSS, HTML, and static assets are excluded from line limits and workspace scanning.
 - Markdown uses total lines; source files use non-blank lines.
 - Function detection is a heuristic, not a full parser.
 - Files listed in `generated` are skipped entirely.

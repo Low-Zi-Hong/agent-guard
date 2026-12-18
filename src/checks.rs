@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -55,17 +56,31 @@ impl PolicyReport {
 }
 
 /// Run every architecture policy check and collect all findings.
-pub fn run_policy_checks(root: &Path, config: &AgentGuardConfig) -> PolicyReport {
+pub fn run_policy_checks(
+    root: &Path,
+    config: &AgentGuardConfig,
+    changed: Option<&BTreeSet<String>>,
+) -> PolicyReport {
     let apps = config.effective_apps();
     let mut report = PolicyReport::default();
-    check_claude_pointer(root, config.enforce_claude_pointer, &mut report);
-    check_source_markdown(root, &apps, config.forbid_md_in_src, &mut report);
-    check_spec_mirrors(root, &apps, config.spec_mirror_mode, &mut report);
+    check_claude_pointer(root, config.enforce_claude_pointer, changed, &mut report);
+    check_source_markdown(root, &apps, config.forbid_md_in_src, changed, &mut report);
+    check_spec_mirrors(root, &apps, config.spec_mirror_mode, changed, &mut report);
+    check_handoff(root, config.enforce_handoff, changed, &mut report);
     report
 }
 
-fn check_claude_pointer(root: &Path, enabled: bool, report: &mut PolicyReport) {
-    if !enabled {
+fn is_selected(changed: Option<&BTreeSet<String>>, relative: &str) -> bool {
+    changed.is_none_or(|paths| paths.contains(relative))
+}
+
+fn check_claude_pointer(
+    root: &Path,
+    enabled: bool,
+    changed: Option<&BTreeSet<String>>,
+    report: &mut PolicyReport,
+) {
+    if !enabled || !is_selected(changed, CLAUDE_FILE) {
         return;
     }
     let path = root.join(CLAUDE_FILE);
@@ -88,6 +103,7 @@ fn check_source_markdown(
     root: &Path,
     apps: &[AppConfig],
     enabled: bool,
+    changed: Option<&BTreeSet<String>>,
     report: &mut PolicyReport,
 ) {
     if !enabled {
@@ -106,10 +122,14 @@ fn check_source_markdown(
         }
         files.sort();
         for file in files {
+            let display = display_path(root, &file);
+            if !is_selected(changed, &display) {
+                continue;
+            }
             if is_markdown(&file) {
                 report.push_error(PolicyViolation::new(
                     "SRC",
-                    display_path(root, &file),
+                    display,
                     "Markdown is not allowed in source directories",
                 ));
             }
@@ -121,6 +141,7 @@ fn check_spec_mirrors(
     root: &Path,
     apps: &[AppConfig],
     mode: SpecMirrorMode,
+    changed: Option<&BTreeSet<String>>,
     report: &mut PolicyReport,
 ) {
     if mode == SpecMirrorMode::Off {
@@ -142,7 +163,8 @@ fn check_spec_mirrors(
         }
         files.sort();
         for file in files {
-            if !is_primary_source(&file) {
+            let display = display_path(root, &file);
+            if !is_selected(changed, &display) || !is_primary_source(&file) {
                 continue;
             }
             let Ok(relative) = file.strip_prefix(&source_dir) else {
@@ -152,12 +174,34 @@ fn check_spec_mirrors(
             if !mirror.exists() {
                 let violation = PolicyViolation::new(
                     "SPEC",
-                    display_path(root, &file),
+                    display,
                     format!("missing mirrored spec {}", display_path(root, &mirror)),
                 );
                 push_spec(report, strict, violation);
             }
         }
+    }
+}
+
+fn check_handoff(
+    root: &Path,
+    enabled: bool,
+    changed: Option<&BTreeSet<String>>,
+    report: &mut PolicyReport,
+) {
+    if !enabled {
+        return;
+    }
+    let relative = ".agents/handoff.md";
+    if !is_selected(changed, relative) {
+        return;
+    }
+    if !root.join(relative).is_file() {
+        report.push_error(PolicyViolation::new(
+            "HANDOFF",
+            relative,
+            "missing handoff log; create it or set enforce_handoff = false",
+        ));
     }
 }
 
