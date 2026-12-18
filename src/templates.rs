@@ -31,9 +31,12 @@ All contributors and AI agents must follow these rules. English only.
 - Source files: at most 600 lines.
 - Functions and methods: at most 80 lines.
 - Markdown files: at most 250 lines.
+- CSS, HTML, and static assets are excluded from line limits.
+- Never minify or collapse lines (including CSS/HTML) to satisfy limits; split into focused modules.
 - Existing caps in `.file-sizes.json` are shrink-only; never raise them.
+- If `.file-sizes.json` is missing, treat caps as empty and run remaining checks normally.
 
-## 3. Mirrored Specs
+## 3. Mirrored Specs (opt-in)
 
 - Every primary source file needs a mirror: `<src_dir>/<path>.<ext>` -> `<spec_dir>/<path>.md`.
 - Each spec section must include Input Format, Output Format, Brief Process, and Helper Functions.
@@ -46,15 +49,16 @@ All contributors and AI agents must follow these rules. English only.
 
 ## 5. Execution Discipline
 
-- Run `agent-guard check` before finishing any task.
+- Run `agent-guard check` once before finishing; do not run `count` after every edit.
+- If terminal execution is disabled, report that checks were not run; never claim they passed.
 - Do not delete or rewrite legacy code without explicit approval.
 - Mark obsolete code with `@deprecated` before removal.
 - Stage explicit paths only; never use `git add .`.
 - Commit only when asked and never bypass hooks.
 
-## 6. Handoff Log
+## 6. Handoff Log (opt-in)
 
-- Prepend a new entry to `.agents/handoff.md` and keep the latest three entries.
+- When `enforce_handoff = true` in `agent-guard.toml`, prepend a new entry to `.agents/handoff.md` and keep the latest three entries.
 "#;
 
 /// Agent skill installed by `agent-guard init`.
@@ -83,14 +87,19 @@ agent-guard countline <paths> --json
 - Other text files report total and non-blank lines.
 - `--json` prints one structured object with `limits`, `files`, and `errors`.
 - Exit code `0` means every target was readable, even when a budget is `OVER`.
+- Use `count` only for targeted inspection; `check` is the completion gate.
 
 ### Validate architecture guards
 
 ```sh
+agent-guard check
+agent-guard check --all
 agent-guard check --json
 ```
 
-- `check` is the default command.
+- `check` is the default command; it scans git-changed and untracked files, falling back to a full scan outside Git.
+- `--all` scans the entire repository.
+- Passing text output is exactly `OK`; failures print one line per issue with a fix hint.
 - `--json` prints `{ "passed": bool, "errors": [...], "warnings": [...], "messages": [...] }`.
 - Exit code `1` when `errors` is non-empty, `0` otherwise.
 - `--sync` pulls newer managed presets before checking.
@@ -117,10 +126,11 @@ agent-guard update --dry-run
 
 ## Workflow
 
-1. Run `agent-guard count <paths> --json` after editing files.
-2. Fix every `OVER` entry or record intentional debt with `agent-guard baseline`.
-3. Run `agent-guard check --json` before finishing.
-4. Parse `errors` and `warnings` directly; do not scrape terminal text.
+1. Run `agent-guard check` once before finishing (do not run `count` after every edit); use `--all` for a full scan.
+2. Fix every reported issue; never minify or collapse lines (including CSS/HTML) to satisfy limits. CSS, HTML, and static assets are excluded from line caps.
+3. Use `agent-guard baseline` only for intentional legacy debt; never raise caps.
+4. If terminal execution is disabled, report that checks were not run; never claim they passed.
+5. Parse `--json` output directly when machine-readable findings are needed.
 "#;
 
 /// Rolling three-entry session handoff template.
@@ -271,7 +281,7 @@ pub fn agents_template(project: &str, apps: &[AppConfig]) -> String {
          1. Read this file and `.agents/rules.md`.\n\
          2. Read the latest three entries in `.agents/handoff.md`.\n\
          3. Load only the target spec through the Repository Map; never bulk-read `spec/`.\n\
-         4. Finish by prepending a handoff entry and running `agent-guard check`.\n\n\
+         4. Finish by running `agent-guard check` once (do not run `count` after every edit); `--all` scans the full repository.\n\n\
          ## AI Routing Table\n\n\
          | App | Root | Source | Spec | README |\n\
          | --- | --- | --- | --- | --- |\n",
@@ -292,6 +302,8 @@ pub fn agents_template(project: &str, apps: &[AppConfig]) -> String {
          cargo build --release\n\
          agent-guard init --apps backend,web,admin\n\
          agent-guard count src --json\n\
+         agent-guard check\n\
+         agent-guard check --all\n\
          agent-guard check --json\n\
          agent-guard update\n\
          agent-guard baseline\n\
@@ -305,6 +317,8 @@ pub fn agents_template(project: &str, apps: &[AppConfig]) -> String {
          - English only in code, comments, docs, and generated templates.\n\
          - Keep every source file under 600 lines and every function under 80 lines.\n\
          - Keep every Markdown file under 250 lines.\n\
+         - Never minify or collapse lines (including CSS/HTML) to satisfy limits; CSS, HTML, and static assets are excluded from line caps.\n\
+         - If terminal execution is disabled, report that checks were not run; never claim they passed.\n\
          - Update the mirrored spec when behavior changes.\n\
          - Stage explicit paths only; never use `git add .`.\n\
          - Commit only when asked and never bypass hooks.\n",
@@ -354,7 +368,8 @@ pub fn agent_config_template(apps: &[AppConfig]) -> String {
          max_markdown_lines = 250\n\
          enforce_claude_pointer = true\n\
          forbid_md_in_src = true\n\
-         spec_mirror_mode = \"warn\"\n\
+         spec_mirror_mode = \"off\"\n\
+         enforce_handoff = false\n\
          \n\
          [presets]\n\
          repo = \"Low-Zi-Hong/agent-guard\"\n\

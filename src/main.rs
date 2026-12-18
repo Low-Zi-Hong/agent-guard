@@ -1,5 +1,7 @@
+mod agent_exm;
 mod checks;
 mod count;
+mod diagnostics;
 mod init;
 mod models;
 mod presets;
@@ -7,18 +9,23 @@ mod ratchet;
 mod scanner;
 mod templates;
 
+use std::collections::BTreeSet;
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use crate::checks::{run_policy_checks, PolicyViolation};
+use crate::diagnostics::{
+    assumption_line, count_added_assumptions, count_assumptions_in_file,
+    count_assumptions_in_workspace, format_finding, is_excluded_from_assumption_scan, Diagnostic,
+};
 use crate::init::InitOptions;
 use crate::models::{AgentGuardConfig, Config, Finding, Limits, AGENT_CONFIG_FILE, CONFIG_FILE};
 use crate::ratchet::{baseline_from_scan, evaluate};
-use crate::scanner::scan_workspace;
+use crate::scanner::{scan_workspace, scan_workspace_filtered};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -41,6 +48,9 @@ enum Commands {
         /// Overwrite existing files.
         #[arg(long)]
         force: bool,
+        /// Run a detected local agent CLI with `.agents/init.md`.
+        #[arg(long)]
+        run: bool,
     },
     /// Run size ratchets and architecture checks.
     Check {
@@ -50,6 +60,9 @@ enum Commands {
         /// Emit structured JSON for agents and scripts.
         #[arg(long)]
         json: bool,
+        /// Scan the entire repository instead of changed and untracked files.
+        #[arg(long)]
+        all: bool,
     },
     /// Count lines and functions in files or directories.
     #[command(alias = "countline")]
@@ -75,20 +88,22 @@ fn main() -> ExitCode {
     let command = Cli::parse().command.unwrap_or(Commands::Check {
         sync: false,
         json: false,
+        all: false,
     });
     match command {
-        Commands::Init { apps, force } => run_init(apps, force),
-        Commands::Check { sync, json } => run_check(sync, json),
+        Commands::Init { apps, force, run } => run_init(apps, force, run),
+        Commands::Check { sync, json, all } => run_check(sync, json, all),
         Commands::Count { paths, json } => run_count(paths, json),
         Commands::Baseline => run_baseline(),
         Commands::Update { dry_run } => run_update(dry_run),
     }
 }
 
-fn run_init(apps: Option<String>, force: bool) -> ExitCode {
+fn run_init(apps: Option<String>, force: bool, run: bool) -> ExitCode {
     let options = InitOptions {
         apps: split_apps(apps.as_deref()),
         force,
+        run,
     };
     match init::run(&options) {
         Ok(()) => ExitCode::SUCCESS,
@@ -116,7 +131,7 @@ fn run_count(paths: Vec<PathBuf>, json: bool) -> ExitCode {
     }
 }
 
-fn run_check(sync: bool, json: bool) -> ExitCode {
+fn run_check(sync: bool, json: bool, all: bool) -> ExitCode {
     let root = match env::current_dir() {
         Ok(root) => root,
         Err(error) => return fail(&format!("cannot determine current directory: {error}")),
@@ -126,6 +141,7 @@ fn run_check(sync: bool, json: bool) -> ExitCode {
             Ok(result) => result,
             Err(error) => return fail(&error),
         };
+    let changed = if all { None } else { changed_files(&root) };
     let mut messages = Vec::new();
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -137,11 +153,16 @@ fn run_check(sync: bool, json: bool) -> ExitCode {
         &mut errors,
         &mut warnings,
     );
-    check_ratchet(&root, &agent_config, agent_present, &mut errors);
-    let report = run_policy_checks(&root, &agent_config);
+    check_ratchet(&root, &agent_config, agent_present, changed.as_ref(), &mut errors);
+    let report = run_policy_checks(&root, &agent_config, changed.as_ref());
     warnings.extend(report.warnings.iter().map(PolicyViolation::finding));
     errors.extend(report.errors.iter().map(PolicyViolation::finding));
-    finish_check(json, &messages, &errors, &warnings)
+    let assumptions = if json {
+        0
+    } else {
+        assumption_count(&root, all, changed.as_ref())
+    };
+    finish_check(json, &messages, &errors, &warnings, assumptions)
 }
 
 fn sync_presets(
@@ -170,20 +191,41 @@ fn preset_finding(message: String) -> Finding {
         .strip_prefix("[PRESET] ")
         .unwrap_or(&message)
         .to_string();
-    Finding::new("PRESET", None, message)
+    let diagnostic = Diagnostic::new(
+        preset_path(&message),
+        1,
+        "preset",
+        0,
+        1,
+        "fix preset configuration or network access, then rerun",
+    );
+    Finding::new("PRESET", None, message).with_diagnostic(diagnostic)
+}
+
+fn preset_path(message: &str) -> String {
+    message
+        .split_once(": ")
+        .map(|(path, _)| path.trim())
+        .filter(|path| !path.is_empty() && !path.contains(' '))
+        .unwrap_or(AGENT_CONFIG_FILE)
+        .to_string()
 }
 
 fn preset_offline_warning(message: String) -> Finding {
+    let finding = preset_finding(message);
+    let wrapped = format!("sync failed; continuing offline: {}", finding.message);
     let Finding {
         rule,
         path,
-        message,
-    } = preset_finding(message);
-    Finding::new(
+        diagnostic,
+        ..
+    } = finding;
+    Finding {
         rule,
         path,
-        format!("sync failed; continuing offline: {message}"),
-    )
+        message: wrapped,
+        diagnostic,
+    }
 }
 
 #[derive(Serialize)]
@@ -199,6 +241,7 @@ fn finish_check(
     messages: &[String],
     errors: &[Finding],
     warnings: &[Finding],
+    assumptions: usize,
 ) -> ExitCode {
     if json {
         return print_check_json(messages, errors, warnings);
@@ -206,7 +249,7 @@ fn finish_check(
     for message in messages {
         println!("{message}");
     }
-    print_report(errors, warnings)
+    print_report(errors, warnings, assumptions)
 }
 
 fn print_check_json(
@@ -274,64 +317,145 @@ fn check_ratchet(
     root: &Path,
     agent_config: &AgentGuardConfig,
     agent_present: bool,
+    changed: Option<&BTreeSet<String>>,
     errors: &mut Vec<Finding>,
 ) {
     let path = root.join(CONFIG_FILE);
-    if !path.exists() {
-        errors.push(Finding::new(
-            "RATCHET",
-            Some(CONFIG_FILE.to_string()),
-            "missing; run `agent-guard init` or `agent-guard baseline`",
-        ));
-        return;
-    }
-    let mut config = match Config::load(&path) {
-        Ok(config) => config,
-        Err(error) => {
-            errors.push(Finding::new(
-                "RATCHET",
-                Some(CONFIG_FILE.to_string()),
-                error,
-            ));
-            return;
+    let mut config = if path.exists() {
+        match Config::load(&path) {
+            Ok(config) => config,
+            Err(error) => {
+                errors.push(
+                    Finding::new("RATCHET", Some(CONFIG_FILE.to_string()), error)
+                        .with_diagnostic(Diagnostic::new(
+                            CONFIG_FILE,
+                            1,
+                            "parse_error",
+                            0,
+                            1,
+                            "scanner could not parse file; fix syntax or inspect manually",
+                        )),
+                );
+                return;
+            }
         }
+    } else {
+        Config::default()
     };
     if agent_present {
         config.limits = agent_config.limits();
     }
-    let scan = scan_workspace(root, &config.generated);
+    if let Some(changed) = changed {
+        scope_config(&mut config, changed);
+    }
+    let scan = scan_workspace_filtered(root, &config.generated, changed);
     for violation in evaluate(&config, &scan) {
         errors.push(violation.finding());
     }
 }
 
-fn print_report(errors: &[Finding], warnings: &[Finding]) -> ExitCode {
-    for warning in warnings {
-        eprintln!("warning: {}", warning.format());
+fn is_git_repo(root: &Path) -> bool {
+    Command::new("git")
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .current_dir(root)
+        .output()
+        .ok()
+        .is_some_and(|output| {
+            output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "true"
+        })
+}
+
+fn git_lines(root: &Path, args: &[&str]) -> Option<Vec<String>> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
     }
-    if errors.is_empty() {
-        if warnings.is_empty() {
-            println!("agent-guard check passed.");
-        } else {
-            println!(
-                "agent-guard check passed with {} warning(s).",
-                warnings.len()
-            );
+    let text = String::from_utf8_lossy(&output.stdout);
+    Some(text.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect())
+}
+
+fn changed_files(root: &Path) -> Option<BTreeSet<String>> {
+    if !is_git_repo(root) {
+        return None;
+    }
+    let changed = git_lines(root, &["diff", "--name-only", "HEAD"])?;
+    let untracked = git_lines(root, &["ls-files", "--others", "--exclude-standard"])?;
+    Some(
+        changed
+            .into_iter()
+            .chain(untracked)
+            .filter(|path| root.join(path).is_file())
+            .collect(),
+    )
+}
+
+fn git_raw(root: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn assumption_count(root: &Path, all: bool, changed: Option<&BTreeSet<String>>) -> usize {
+    if all || changed.is_none() {
+        return count_assumptions_in_workspace(root);
+    }
+    let mut total = git_raw(root, &["diff", "--unified=0", "--no-color", "HEAD"])
+        .map(|diff| count_added_assumptions(&diff))
+        .unwrap_or(0);
+    let untracked = git_lines(root, &["ls-files", "--others", "--exclude-standard"])
+        .unwrap_or_default();
+    for relative in untracked {
+        if changed.is_some_and(|paths| !paths.contains(&relative)) {
+            continue;
         }
+        if is_excluded_from_assumption_scan(&relative) {
+            continue;
+        }
+        let path = root.join(&relative);
+        if path.is_file() {
+            total += count_assumptions_in_file(&path);
+        }
+    }
+    total
+}
+
+fn scope_config(config: &mut Config, changed: &BTreeSet<String>) {
+    config.caps.files.retain(|key, _| changed.contains(key));
+    config.caps.markdown.retain(|key, _| changed.contains(key));
+    config.caps.functions.retain(|key, _| function_scope_changed(changed, key));
+}
+
+fn function_scope_changed(changed: &BTreeSet<String>, key: &str) -> bool {
+    key.rsplit_once("::").is_some_and(|(path, _)| changed.contains(path))
+}
+
+fn print_report(errors: &[Finding], warnings: &[Finding], assumptions: usize) -> ExitCode {
+    for warning in warnings {
+        eprintln!("{}", format_finding("WARN", warning));
+    }
+    let code = if errors.is_empty() {
+        println!("OK");
         ExitCode::SUCCESS
     } else {
-        eprintln!(
-            "agent-guard check failed with {} violation(s):",
-            errors.len()
-        );
         for error in errors {
-            eprintln!("  - {}", error.format());
+            eprintln!("{}", format_finding("FAIL", error));
         }
-        eprintln!(
-            "Fix the violations above; use `agent-guard baseline` only for intentional legacy debt."
-        );
         ExitCode::FAILURE
+    };
+    if let Some(line) = assumption_line(assumptions) {
+        eprintln!("{line}");
     }
+    code
 }
 
 fn run_baseline() -> ExitCode {

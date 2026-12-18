@@ -6,7 +6,7 @@
 
 - **Size ratchets** — 600-line source files, 80-line functions, and 250-line Markdown documents. Existing debt can be grandfathered, but every cap may only shrink.
 - **Architecture scaffolding** — `agent-guard init` writes `AGENTS.md`, `CLAUDE.md`, repository rules, a pre-commit hook, app directories, and an initial baseline.
-- **Spec mirror checks** — every primary source file can require a matching document under `spec/`, so behavior and documentation stay aligned.
+- **Spec mirror checks** — optional (off by default): every primary source file can require a matching document under `spec/`, so behavior and documentation stay aligned.
 - **Versioned preset sync** — managed Markdown presets carry a version header and can be pulled from GitHub without embedding rules in the binary.
 - **AI skill discovery** — `init` writes `.agents/skills/agent-guard/SKILL.md`, which Claude Code, Cursor, and OpenCode can discover automatically.
 
@@ -85,10 +85,28 @@ Running `agent-guard` without a subcommand is the same as `agent-guard check`.
 | Size ratchet | Yes | 600 lines per source file, 80 per function, 250 per Markdown file |
 | `CLAUDE.md` pointer | Yes | Must trim to exactly one required line |
 | Pure source directories | Yes | No `.md` files inside `src_dir` |
-| Spec 1:1 mirrors | Warn only | Every primary source file has a mirrored `<spec_dir>/<path>.md` |
+| Spec 1:1 mirrors | Off (opt-in) | Every primary source file has a mirrored `<spec_dir>/<path>.md` |
+| Handoff log | Off (opt-in) | Requires `.agents/handoff.md` when `enforce_handoff = true` |
 | Managed presets | `--sync` or auto | Pulls newer GitHub preset Markdown files before checks |
 
-The checker walks the repository with `.gitignore` support, skips common vendored directories, and compares current sizes with a committed `.file-sizes.json` baseline. All findings are reported before exiting with code `1`.
+By default, `check` scans only git-changed and untracked files (falling back to a full scan outside Git); pass `--all` to scan the entire repository. The checker honors `.gitignore`, skips common vendored directories, treats a missing `.file-sizes.json` as empty legacy caps, and exits with code `1` when any error remains.
+
+### Diagnostic Contract
+
+Text output uses one terse line per finding:
+
+```text
+<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>
+```
+
+- `FAIL` lines fail the check (`1`); `WARN` lines are non-blocking and still exit `0`.
+- Rule IDs include `file_lines`, `fn_lines`, `md_lines`, `md_in_src`, `spec_mirror`, `ratchet`, `parse_error`, `claude_pointer`, `handoff`, and `preset`.
+- A clean pass with zero `[ASSUMPTION]` markers prints exactly `OK` to stdout with empty stderr; findings print to stderr.
+- Only supported source files are scanned; `spec/`, `docs/`, `tests/`, Markdown, `.agents/`, `.agents.exm/`, `agent-guard.toml`, and `.file-sizes.json` are ignored.
+- Incremental scans count added diff lines plus untracked source files; `--all` scans repository-wide source files.
+- When observations are positive, one trailing stderr line is appended without changing the exit code:
+  `INFO assumptions <N> → list and confirm each [ASSUMPTION] in your final report`.
+- `--json` keeps `{ "passed", "errors", "warnings", "messages" }` unchanged for machine consumers.
 
 ## Scaffolded Layout
 
@@ -119,13 +137,13 @@ The checker walks the repository with `.gitignore` support, skips common vendore
 
 ## CLI Reference
 
-### `agent-guard init [--apps name1,name2] [--force]`
+### `agent-guard init [--apps name1,name2] [--force] [--run]`
 
-Writes governance files, hooks, app directories, a skill, and the initial baseline. `--apps` enables multi-app mode; `--force` overwrites existing scaffold files.
+Writes governance files, hooks, app directories, a skill, and the initial baseline. `--apps` enables multi-app mode; `--force` overwrites existing scaffold files. `init` caches the latest `agents-exm.zip` GitHub release asset under `~/.agent-guard/cache/`, refreshes it only when the cache is missing or its release tag differs, and unpacks it into `.agents/` (mapping `agent-guard.toml.exm` to `./agent-guard.toml` and skipping existing files unless `--force` is set). It then prints a copy-paste prompt for `.agents/init.md`, or with `--run` launches the first available `opencode`, `claude`, or `codex` CLI with the prompt.
 
-### `agent-guard check [--sync] [--json]`
+### `agent-guard check [--all] [--sync] [--json]`
 
-Runs the size ratchet and every architecture policy check, reports all findings, and exits `1` when any error remains. Spec-mirror warnings do not fail the run. `--sync` pulls newer presets first; explicit sync failures fail the check, while automatic sync failures warn and continue offline. `--json` emits `passed`, `errors`, `warnings`, and `messages`.
+Runs the size ratchet and every architecture policy check. By default it scans only git-changed and untracked files; `--all` scans the whole repository. Passing text output is exactly `OK` with zero assumptions; findings print `FAIL`/`WARN` lines matching `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`, and assumptions append one `INFO assumptions <N> → ...` line. `--sync` pulls newer presets first; explicit sync failures fail the check, while automatic sync failures warn and continue offline. `--json` emits unchanged `passed`, `errors`, `warnings`, and `messages`.
 
 ### `agent-guard count <paths> [--json]` / `countline`
 
@@ -149,7 +167,8 @@ max_function_lines = 80
 max_markdown_lines = 250
 enforce_claude_pointer = true
 forbid_md_in_src = true
-spec_mirror_mode = "warn"
+spec_mirror_mode = "off"
+enforce_handoff = false
 
 [presets]
 repo = "Low-Zi-Hong/agent-guard"
@@ -167,7 +186,8 @@ src_dir = "src"
 spec_dir = "spec"
 ```
 
-- `spec_mirror_mode`: `"off"`, `"warn"` (default), or `"error"`.
+- `spec_mirror_mode`: `"off"` (default), `"warn"`, or `"error"`.
+- `enforce_handoff`: `false` by default; set `true` to require `.agents/handoff.md`.
 - Managed preset Markdown starts with `<!-- agent-guard-preset: <name>@<x.y.z> -->` on line 1.
 - An empty `[[apps]]` list means a single app rooted at `.` with `src/` and `spec/`.
 - When `agent-guard.toml` is absent, `.file-sizes.json` limits apply; when present, its thresholds override them.
@@ -196,10 +216,10 @@ All caps are shrink-only. A cap that is no longer necessary must be removed.
 ## Development
 
 ```sh
-cargo check
+cargo check --all-targets
 cargo test
 cargo build --release
-cargo run -- check
+cargo run -- check --all
 ```
 
 Keep source files under 600 lines, functions under 80 lines, and Markdown files at most 250 lines. Every primary source file needs a matching `spec/` mirror. Update the mirror when behavior changes.

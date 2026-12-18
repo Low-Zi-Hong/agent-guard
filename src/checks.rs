@@ -1,6 +1,8 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::diagnostics::Diagnostic;
 use crate::models::{
     AgentGuardConfig, AppConfig, Finding, SpecMirrorMode, CLAUDE_FILE, CLAUDE_POINTER,
 };
@@ -12,6 +14,7 @@ pub struct PolicyViolation {
     pub rule: &'static str,
     pub path: String,
     pub message: String,
+    pub diagnostic: Option<Diagnostic>,
 }
 
 impl PolicyViolation {
@@ -24,16 +27,27 @@ impl PolicyViolation {
             rule,
             path: path.into(),
             message: message.into(),
+            diagnostic: None,
         }
+    }
+
+    /// Attach terse text-contract fields to this violation.
+    pub fn with_diagnostic(mut self, diagnostic: Diagnostic) -> Self {
+        self.diagnostic = Some(diagnostic);
+        self
     }
 
     /// Convert the policy violation into a structured check finding.
     pub fn finding(&self) -> Finding {
-        Finding::new(
+        let finding = Finding::new(
             self.rule,
             Some(self.path.clone()),
             self.message.clone(),
-        )
+        );
+        match &self.diagnostic {
+            Some(diagnostic) => finding.with_diagnostic(diagnostic.clone()),
+            None => finding,
+        }
     }
 }
 
@@ -55,32 +69,60 @@ impl PolicyReport {
 }
 
 /// Run every architecture policy check and collect all findings.
-pub fn run_policy_checks(root: &Path, config: &AgentGuardConfig) -> PolicyReport {
+pub fn run_policy_checks(
+    root: &Path,
+    config: &AgentGuardConfig,
+    changed: Option<&BTreeSet<String>>,
+) -> PolicyReport {
     let apps = config.effective_apps();
     let mut report = PolicyReport::default();
-    check_claude_pointer(root, config.enforce_claude_pointer, &mut report);
-    check_source_markdown(root, &apps, config.forbid_md_in_src, &mut report);
-    check_spec_mirrors(root, &apps, config.spec_mirror_mode, &mut report);
+    check_claude_pointer(root, config.enforce_claude_pointer, changed, &mut report);
+    check_source_markdown(root, &apps, config.forbid_md_in_src, changed, &mut report);
+    check_spec_mirrors(root, &apps, config.spec_mirror_mode, changed, &mut report);
+    check_handoff(root, config.enforce_handoff, changed, &mut report);
     report
 }
 
-fn check_claude_pointer(root: &Path, enabled: bool, report: &mut PolicyReport) {
-    if !enabled {
+fn is_selected(changed: Option<&BTreeSet<String>>, relative: &str) -> bool {
+    changed.is_none_or(|paths| paths.contains(relative))
+}
+
+fn check_claude_pointer(
+    root: &Path,
+    enabled: bool,
+    changed: Option<&BTreeSet<String>>,
+    report: &mut PolicyReport,
+) {
+    if !enabled || !is_selected(changed, CLAUDE_FILE) {
         return;
     }
     let path = root.join(CLAUDE_FILE);
+    let diagnostic = Diagnostic::new(
+        CLAUDE_FILE,
+        1,
+        "claude_pointer",
+        0,
+        1,
+        "write the exact one-line pointer to CLAUDE.md",
+    );
     match fs::read_to_string(&path) {
         Ok(contents) if contents.trim() == CLAUDE_POINTER => {}
-        Ok(_) => report.push_error(PolicyViolation::new(
-            "CLAUDE",
-            CLAUDE_FILE,
-            format!("must contain exactly one line: {CLAUDE_POINTER}"),
-        )),
-        Err(_) => report.push_error(PolicyViolation::new(
-            "CLAUDE",
-            CLAUDE_FILE,
-            format!("missing required pointer: {CLAUDE_POINTER}"),
-        )),
+        Ok(_) => report.push_error(
+            PolicyViolation::new(
+                "CLAUDE",
+                CLAUDE_FILE,
+                format!("must contain exactly one line: {CLAUDE_POINTER}"),
+            )
+            .with_diagnostic(diagnostic),
+        ),
+        Err(_) => report.push_error(
+            PolicyViolation::new(
+                "CLAUDE",
+                CLAUDE_FILE,
+                format!("missing required pointer: {CLAUDE_POINTER}"),
+            )
+            .with_diagnostic(diagnostic),
+        ),
     }
 }
 
@@ -88,6 +130,7 @@ fn check_source_markdown(
     root: &Path,
     apps: &[AppConfig],
     enabled: bool,
+    changed: Option<&BTreeSet<String>>,
     report: &mut PolicyReport,
 ) {
     if !enabled {
@@ -97,21 +140,43 @@ fn check_source_markdown(
         let source_dir = app.source_dir(root);
         let mut files = Vec::new();
         if let Err(error) = collect_files(&source_dir, &mut files) {
-            report.push_error(PolicyViolation::new(
-                "SRC",
-                display_path(root, &source_dir),
-                error,
-            ));
+            let label = display_path(root, &source_dir);
+            report.push_error(
+                PolicyViolation::new("SRC", label.clone(), error).with_diagnostic(
+                    Diagnostic::new(
+                        label,
+                        1,
+                        "src_error",
+                        0,
+                        1,
+                        "fix source directory access and rerun",
+                    ),
+                ),
+            );
             continue;
         }
         files.sort();
         for file in files {
+            let display = display_path(root, &file);
+            if !is_selected(changed, &display) {
+                continue;
+            }
             if is_markdown(&file) {
-                report.push_error(PolicyViolation::new(
-                    "SRC",
-                    display_path(root, &file),
-                    "Markdown is not allowed in source directories",
-                ));
+                report.push_error(
+                    PolicyViolation::new(
+                        "SRC",
+                        display.clone(),
+                        "Markdown is not allowed in source directories",
+                    )
+                    .with_diagnostic(Diagnostic::new(
+                        display,
+                        1,
+                        "md_in_src",
+                        1,
+                        0,
+                        "move markdown out of source directory",
+                    )),
+                );
             }
         }
     }
@@ -121,6 +186,7 @@ fn check_spec_mirrors(
     root: &Path,
     apps: &[AppConfig],
     mode: SpecMirrorMode,
+    changed: Option<&BTreeSet<String>>,
     report: &mut PolicyReport,
 ) {
     if mode == SpecMirrorMode::Off {
@@ -132,17 +198,24 @@ fn check_spec_mirrors(
         let spec_dir = app.spec_path(root);
         let mut files = Vec::new();
         if let Err(error) = collect_files(&source_dir, &mut files) {
-            let violation = PolicyViolation::new(
-                "SPEC",
-                display_path(root, &source_dir),
-                error,
+            let label = display_path(root, &source_dir);
+            let violation = PolicyViolation::new("SPEC", label.clone(), error).with_diagnostic(
+                Diagnostic::new(
+                    label,
+                    1,
+                    "spec_error",
+                    0,
+                    1,
+                    "fix source directory access and rerun",
+                ),
             );
             push_spec(report, strict, violation);
             continue;
         }
         files.sort();
         for file in files {
-            if !is_primary_source(&file) {
+            let display = display_path(root, &file);
+            if !is_selected(changed, &display) || !is_primary_source(&file) {
                 continue;
             }
             let Ok(relative) = file.strip_prefix(&source_dir) else {
@@ -150,14 +223,55 @@ fn check_spec_mirrors(
             };
             let mirror = spec_dir.join(relative).with_extension("md");
             if !mirror.exists() {
+                let mirror_display = display_path(root, &mirror);
                 let violation = PolicyViolation::new(
                     "SPEC",
-                    display_path(root, &file),
-                    format!("missing mirrored spec {}", display_path(root, &mirror)),
-                );
+                    display.clone(),
+                    format!("missing mirrored spec {mirror_display}"),
+                )
+                .with_diagnostic(Diagnostic::new(
+                    display,
+                    1,
+                    "spec_mirror",
+                    0,
+                    1,
+                    format!("create {mirror_display} with In/Out/Flow contract"),
+                ));
                 push_spec(report, strict, violation);
             }
         }
+    }
+}
+
+fn check_handoff(
+    root: &Path,
+    enabled: bool,
+    changed: Option<&BTreeSet<String>>,
+    report: &mut PolicyReport,
+) {
+    if !enabled {
+        return;
+    }
+    let relative = ".agents/handoff.md";
+    if !is_selected(changed, relative) {
+        return;
+    }
+    if !root.join(relative).is_file() {
+        report.push_error(
+            PolicyViolation::new(
+                "HANDOFF",
+                relative,
+                "missing handoff log; create it or set enforce_handoff = false",
+            )
+            .with_diagnostic(Diagnostic::new(
+                relative,
+                1,
+                "handoff",
+                0,
+                1,
+                "create .agents/handoff.md or set enforce_handoff = false",
+            )),
+        );
     }
 }
 

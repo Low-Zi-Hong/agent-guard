@@ -40,8 +40,8 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 - **Input Format**: Lowercase TOML string: `off`, `warn`, or `error`.
 - **Output Format**: Enforcement level for the spec mirror check.
 - **Brief Process**:
-  - `Off` skips the check.
-  - `Warn` records warnings without failing; it is the default.
+  - `Off` skips the check and is the default.
+  - `Warn` records warnings without failing.
   - `Error` records failures.
 - **Helper Functions**: None.
 
@@ -64,32 +64,33 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 
 ### `AgentGuardConfig`
 - **Input Format**: Deserialized from `agent-guard.toml`; missing fields use defaults.
-- **Output Format**: Thresholds, policy flags, spec mode, presets, and app list.
+- **Output Format**: Thresholds, policy flags, spec mode, handoff flag, presets, and app list.
 - **Brief Process**:
   - Default thresholds to 600, 80, and 250.
-  - Default pointer and pure-source checks to enabled and spec mode to `warn`.
-  - Default presets to `PresetsConfig::default()`.
-  - Treat an empty app list as the root single-app layout.
+  - Default pointer and pure-source checks to enabled, spec mode to `off`, and handoff to `false`.
+  - Accept `handoff` and `handoff_check` as aliases for `enforce_handoff`.
+  - Default presets to `PresetsConfig::default()` and treat an empty app list as the root app.
 - **Helper Functions**: `load`, `load_or_default`, `limits`, `effective_apps`.
 
 ### `Finding`
-- **Input Format**: Rule label, optional repository-relative path, and message.
-- **Output Format**: Serializable structured diagnostic for text and JSON reports.
+- **Input Format**: Rule label, optional repository-relative path, message, and optional text `Diagnostic`.
+- **Output Format**: Serializable structured finding for JSON reports plus terse text metadata.
 - **Brief Process**:
-  - Store `rule`, optional `path`, and `message`.
-  - Render as `[RULE] path: message` or `[RULE] message`.
-  - Omit `path` from JSON when it is `None`.
-- **Helper Functions**: `Finding::new`, `Finding::format`.
+  - Store `rule`, optional `path`, `message`, and optional `Diagnostic`.
+  - Omit `path` from JSON when it is `None`; skip `Diagnostic` in JSON entirely.
+  - Attach text diagnostics without changing the JSON structure.
+- **Helper Functions**: `Finding::new`, `Finding::with_diagnostic`.
 
 ### `Violation`
 - **Input Format**: Failure kind, metric scope, key, current size, cap, and limit.
-- **Output Format**: Serializable record rendered as a one-line diagnostic or structured finding.
+- **Output Format**: Serializable record rendered as a structured finding with a terse `Diagnostic`.
 - **Brief Process**:
   - Store the kind, scope, key, and optional sizes.
-  - Expose short kind and scope labels plus an unprefixed detail message.
-  - Render `NEW`, `GREW`, or `STALE CAP` details with the correct unit.
-  - Convert into a `Finding` with rule `<KIND> <SCOPE>`.
-- **Helper Functions**: `Violation::new`, `Violation::kind_label`, `Violation::scope_label`, `Violation::detail`, `Violation::finding`.
+  - Expose short kind and scope labels plus an unprefixed detail message for JSON.
+  - Map `NEW` scopes to `file_lines`, `fn_lines`, or `md_lines`; map `GREW` to `ratchet` and `STALE` to `stale_cap`.
+  - Use line `1` for files/Markdown and ratchet/stale rows; parse `@line` for new function rows.
+  - Convert into a `Finding` with rule `<KIND> <SCOPE>` and attached diagnostic.
+- **Helper Functions**: `Violation::new`, `Violation::kind_label`, `Violation::scope_label`, `Violation::detail`, `Violation::finding`, `Violation::diagnostic`, `function_location`.
 
 ## Methods
 
@@ -142,18 +143,18 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 
 ### `Finding::new(rule, path, message) -> Self`
 - **Input Format**: Rule label, optional path, and message.
-- **Output Format**: Populated `Finding`.
+- **Output Format**: Populated `Finding` with no text diagnostic.
 - **Brief Process**:
   - Convert the rule and message into owned strings.
-  - Keep the optional path.
+  - Keep the optional path and initialize `diagnostic` as `None`.
 - **Helper Functions**: None.
 
-### `Finding::format() -> String`
-- **Input Format**: Stored rule, optional path, and message.
-- **Output Format**: `[RULE] path: message` or `[RULE] message`.
+### `Finding::with_diagnostic(diagnostic) -> Self`
+- **Input Format**: One text-contract `Diagnostic`.
+- **Output Format**: `Finding` carrying the diagnostic for text rendering.
 - **Brief Process**:
-  - Include the path when present.
-  - Omit the path segment when absent.
+  - Store the diagnostic in the skipped field.
+  - Return the updated finding for chaining.
 - **Helper Functions**: None.
 
 ### `Violation::new(kind, scope, key, current, cap, limit) -> Self`
@@ -179,17 +180,29 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 
 ### `Violation::detail() -> String`
 - **Input Format**: The violation's kind, scope, key, and sizes.
-- **Output Format**: Explanation without the rule prefix or key.
+- **Output Format**: Terse reason without the rule prefix or key.
 - **Brief Process**:
-  - Use `non-blank lines` for files and `lines` for functions and markdown.
-  - Explain the limit breach, cap breach, or required cap cleanup.
+  - Render new breaches as `<current> lines (max <limit>)`.
+  - Render growth as `<current> lines (cap <cap>)`.
+  - Render stale caps with current size or missing-entry wording.
 - **Helper Functions**: None.
 
 ### `Violation::finding() -> Finding`
 - **Input Format**: The violation's kind, scope, key, and sizes.
-- **Output Format**: Structured finding with rule `<KIND> <SCOPE>`, key as path, and detail as message.
+- **Output Format**: Structured finding with rule `<KIND> <SCOPE>`, key as path, detail as message, and attached diagnostic.
 - **Brief Process**:
   - Combine the kind and scope labels.
   - Clone the key into the optional path.
   - Store the unprefixed detail message.
-- **Helper Functions**: `Violation::kind_label`, `Violation::scope_label`, `Violation::detail`, `Finding::new`.
+  - Attach `Violation::diagnostic` for terse text output.
+- **Helper Functions**: `Violation::kind_label`, `Violation::scope_label`, `Violation::detail`, `Violation::diagnostic`, `Finding::new`, `Finding::with_diagnostic`.
+
+### `Violation::diagnostic() -> Diagnostic` and `function_location(key) -> (String, usize)`
+- **Input Format**: The violation metadata, or a function key such as `path::name@line`.
+- **Output Format**: `Diagnostic` with exact rule IDs, actual/limit values, and fix hints; plus parsed path and line.
+- **Brief Process**:
+  - Use line `1` for file and Markdown keys and for ratchet/stale rows; parse `path` and `@line` for new function rows.
+  - Render `NEW` file/function/Markdown rows using the exact `file_lines`, `fn_lines`, or `md_lines` templates.
+  - Render `GREW` as `ratchet <actual>/<cap>` on line `1` with the cap hint.
+  - Render `STALE` as `stale_cap` on line `1` with the removal hint; fall back to path-only on malformed keys.
+- **Helper Functions**: `Diagnostic::new`.

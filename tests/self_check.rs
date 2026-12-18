@@ -40,12 +40,12 @@ fn baseline_then_check_passes_without_caps() {
         assert_eq!(count, 0, "caps.{section} must be empty");
     }
 
-    let check = run(root, &["check"]);
+    let check = run(root, &["check", "--all"]);
     assert_success("check", &check);
     let stdout = String::from_utf8_lossy(&check.stdout);
     assert_eq!(
         stdout.trim(),
-        "agent-guard check passed.",
+        "OK",
         "check must pass without policy warnings"
     );
 }

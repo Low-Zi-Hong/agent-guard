@@ -6,7 +6,8 @@ max_function_lines = 80
 max_markdown_lines = 250
 enforce_claude_pointer = true
 forbid_md_in_src = true
-spec_mirror_mode = "warn"
+spec_mirror_mode = "off"
+enforce_handoff = false
 
 [presets]
 # GitHub repository hosting canonical preset Markdown files.

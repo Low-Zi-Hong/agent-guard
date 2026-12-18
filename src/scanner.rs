@@ -49,7 +49,7 @@ pub fn function_spans(extension: &str, content: &str) -> Vec<FunctionSpan> {
 }
 
 fn function_spans_from_lines(extension: &str, lines: &[&str]) -> Vec<FunctionSpan> {
-    let cleaned = clean_lines(lines, extension == "rs");
+    let cleaned = clean_lines(lines, extension);
     let mut spans = Vec::new();
     if extension == "py" {
         collect_python_spans(&cleaned, &mut spans);
@@ -63,6 +63,15 @@ fn function_spans_from_lines(extension: &str, lines: &[&str]) -> Vec<FunctionSpa
 pub fn scan_workspace(
     root: &Path,
     generated: &BTreeMap<String, serde_json::Value>,
+) -> ScanResult {
+    scan_workspace_filtered(root, generated, None)
+}
+
+/// Walk the workspace and optionally restrict scanning to a set of relative paths.
+pub fn scan_workspace_filtered(
+    root: &Path,
+    generated: &BTreeMap<String, serde_json::Value>,
+    changed: Option<&BTreeSet<String>>,
 ) -> ScanResult {
     let mut builder = WalkBuilder::new(root);
     builder
@@ -90,6 +99,9 @@ pub fn scan_workspace(
         if generated_paths.contains(&relative) {
             continue;
         }
+        if changed.is_some_and(|paths| !paths.contains(&relative)) {
+            continue;
+        }
         let Some(extension) = file_extension(&relative) else {
             continue;
         };
@@ -113,15 +125,11 @@ pub fn keep_entry(entry: &DirEntry) -> bool {
 
 fn relative_path(root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?;
-    let mut parts = Vec::new();
-    for component in relative.components() {
-        parts.push(component.as_os_str().to_string_lossy().into_owned());
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join("/"))
-    }
+    let parts: Vec<String> = relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts.is_empty() { None } else { Some(parts.join("/")) }
 }
 
 fn file_extension(relative: &str) -> Option<String> {
@@ -146,20 +154,17 @@ fn scan_file(relative: &str, extension: &str, content: &str, scan: &mut ScanResu
     let non_blank = lines.iter().filter(|line| !line.trim().is_empty()).count();
     scan.files.insert(relative.to_string(), non_blank);
     for span in function_spans_from_lines(extension, &lines) {
-        scan.functions.insert(
-            format!("{relative}::{}@{}", span.name, span.start_line),
-            span.lines,
-        );
+        let key = format!("{relative}::{}@{}", span.name, span.start_line);
+        scan.functions.insert(key, span.lines);
     }
 }
 
 fn collect_brace_spans(cleaned: &[String], extension: &str, spans: &mut Vec<FunctionSpan>) {
     for (index, line) in cleaned.iter().enumerate() {
-        let Some(name) = function_name(line, extension) else {
-            continue;
-        };
-        if let Some(end) = brace_span(cleaned, index) {
-            push_span(spans, name, index, end);
+        if let Some(name) = function_name(line, extension) {
+            if let Some(end) = brace_span(cleaned, index) {
+                push_span(spans, name, index, end);
+            }
         }
     }
 }
@@ -216,12 +221,8 @@ fn brace_span(cleaned: &[String], start: usize) -> Option<usize> {
 fn python_body_end(cleaned: &[String], start: usize, base_indent: usize) -> usize {
     let mut end = start + 1;
     for (index, line) in cleaned.iter().enumerate().skip(start + 1) {
-        if line.trim().is_empty() {
-            continue;
-        }
-        if indentation(line) <= base_indent {
-            return index;
-        }
+        if line.trim().is_empty() { continue; }
+        if indentation(line) <= base_indent { return index; }
         end = index + 1;
     }
     end
@@ -267,16 +268,10 @@ fn find_keyword(line: &str, keyword: &str) -> Option<usize> {
     let mut search_from = 0;
     while let Some(found) = line[search_from..].find(keyword) {
         let index = search_from + found;
-        let before_ok = line[..index]
-            .chars()
-            .next_back()
-            .is_none_or(|character| !character.is_alphanumeric() && character != '_');
-        let after_ok = line[index + keyword.len()..]
-            .chars()
-            .next()
-            .is_none_or(|character| {
-                character.is_whitespace() || character == '*' || character == '&'
-            });
+        let before = line[..index].chars().next_back();
+        let after = line[index + keyword.len()..].chars().next();
+        let before_ok = before.is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        let after_ok = after.is_none_or(|c| c.is_whitespace() || c == '*' || c == '&');
         if before_ok && after_ok {
             return Some(index);
         }
@@ -307,10 +302,7 @@ fn assignment_index(line: &str) -> Option<usize> {
         if *byte != b'=' {
             continue;
         }
-        let previous = index
-            .checked_sub(1)
-            .and_then(|offset| bytes.get(offset))
-            .copied();
+        let previous = index.checked_sub(1).and_then(|offset| bytes.get(offset)).copied();
         let next = bytes.get(index + 1).copied();
         let arrow = matches!(next, Some(b'=' | b'>'));
         let comparison = matches!(previous, Some(b'=' | b'!' | b'<' | b'>'));
@@ -344,9 +336,7 @@ fn method_name(line: &str) -> Option<String> {
     let open = line.find('(')?;
     line[open..].find(')')?;
     let head = line[..open].trim();
-    let candidate = head
-        .rsplit(|character: char| character.is_whitespace() || character == '*')
-        .next()?;
+    let candidate = head.rsplit(|character: char| character.is_whitespace() || character == '*').next()?;
     if is_identifier(candidate) && !is_reserved(candidate) {
         Some(candidate.to_string())
     } else {
@@ -369,83 +359,59 @@ fn is_identifier(value: &str) -> bool {
 fn is_reserved(value: &str) -> bool {
     matches!(
         value,
-        "if" | "for"
-            | "while"
-            | "switch"
-            | "catch"
-            | "return"
-            | "function"
-            | "with"
-            | "else"
-            | "do"
-            | "try"
-            | "finally"
-            | "typeof"
-            | "await"
-            | "yield"
-            | "new"
-            | "delete"
-            | "void"
-            | "in"
-            | "of"
-            | "instanceof"
-            | "match"
-            | "loop"
-            | "unsafe"
-            | "impl"
-            | "struct"
-            | "enum"
-            | "trait"
-            | "mod"
-            | "use"
+        "if" | "for" | "while" | "switch" | "catch" | "return" | "function" | "with"
+            | "else" | "do" | "try" | "finally" | "typeof" | "await" | "yield" | "new"
+            | "delete" | "void" | "in" | "of" | "instanceof" | "match" | "loop" | "unsafe"
+            | "impl" | "struct" | "enum" | "trait" | "mod" | "use"
     )
 }
 
-fn clean_lines(lines: &[&str], allow_lifetime: bool) -> Vec<String> {
+fn clean_lines(lines: &[&str], extension: &str) -> Vec<String> {
     let mut cleaner = Cleaner {
         block_comment: false,
         quote: None,
-        allow_lifetime,
+        regex: false,
+        regex_class: false,
+        regex_allowed: true,
+        allow_lifetime: extension == "rs",
+        regex_literals: matches!(extension, "js" | "jsx" | "ts" | "tsx" | "astro"),
     };
-    lines
-        .iter()
-        .map(|line| cleaner.clean_line(line))
-        .collect()
+    lines.iter().map(|line| cleaner.clean_line(line)).collect()
 }
 
-#[derive(Debug, Default)]
+const REGEX_KEYWORDS: &[&str] = &[
+    "return", "throw", "case", "in", "of", "typeof", "void", "delete", "new", "await", "yield",
+];
+
+#[derive(Debug)]
 struct Cleaner {
     block_comment: bool,
     quote: Option<char>,
+    regex: bool,
+    regex_class: bool,
+    regex_allowed: bool,
     allow_lifetime: bool,
+    regex_literals: bool,
 }
 
 impl Cleaner {
     fn clean_line(&mut self, line: &str) -> String {
         let characters: Vec<char> = line.chars().collect();
         let mut cleaned = String::with_capacity(line.len());
+        let mut word = String::new();
         let mut index = 0;
         while index < characters.len() {
             let current = characters[index];
             if self.block_comment {
-                if current == '*' && characters.get(index + 1) == Some(&'/') {
-                    self.block_comment = false;
-                    index += 2;
-                } else {
-                    index += 1;
-                }
+                index = self.block_comment_step(&characters, index);
                 continue;
             }
             if let Some(quote) = self.quote {
-                if current == '\\' {
-                    index += 2;
-                } else if current == quote {
-                    self.quote = None;
-                    cleaned.push_str("\"\"");
-                    index += 1;
-                } else {
-                    index += 1;
-                }
+                index = self.quote_step(&characters, index, quote, &mut cleaned);
+                continue;
+            }
+            if self.regex {
+                index = self.regex_step(&characters, index, &mut cleaned);
                 continue;
             }
             if current == '/' && characters.get(index + 1) == Some(&'/') {
@@ -456,43 +422,178 @@ impl Cleaner {
                 index += 2;
                 continue;
             }
+            if current == '/' && self.regex_literals {
+                finish_word(&mut self.regex_allowed, &mut word);
+                if self.regex_allowed {
+                    self.regex = true;
+                    self.regex_class = false;
+                    index += 1;
+                    continue;
+                }
+            }
             if current == '#' && characters.get(index + 1) != Some(&'[') {
                 break;
             }
             if current == '"' || current == '`' {
+                finish_word(&mut self.regex_allowed, &mut word);
                 self.quote = Some(current);
+                self.regex_allowed = false;
                 index += 1;
                 continue;
             }
             if current == '\'' {
-                if self.allow_lifetime && !is_char_literal(&characters, index) {
-                    cleaned.push(current);
-                } else {
-                    self.quote = Some(current);
-                }
+                index = self.single_quote_step(&characters, index, &mut cleaned, &mut word);
+                continue;
+            }
+            if current.is_alphanumeric() || current == '_' || current == '$' {
+                word.push(current);
+                cleaned.push(current);
                 index += 1;
                 continue;
             }
+            if current.is_whitespace() {
+                finish_word(&mut self.regex_allowed, &mut word);
+                cleaned.push(current);
+                index += 1;
+                continue;
+            }
+            finish_word(&mut self.regex_allowed, &mut word);
+            self.regex_allowed = is_regex_operator(current);
             cleaned.push(current);
             index += 1;
         }
+        finish_word(&mut self.regex_allowed, &mut word);
+        if self.regex {
+            self.regex = false;
+            self.regex_class = false;
+            self.regex_allowed = false;
+        }
         cleaned
     }
+
+    fn block_comment_step(&mut self, characters: &[char], index: usize) -> usize {
+        if characters[index] == '*' && characters.get(index + 1) == Some(&'/') {
+            self.block_comment = false;
+            index + 2
+        } else {
+            index + 1
+        }
+    }
+
+    fn quote_step(&mut self, characters: &[char], index: usize, quote: char, cleaned: &mut String) -> usize {
+        let current = characters[index];
+        if current == '\\' {
+            return index + 2;
+        }
+        if current == quote {
+            self.quote = None;
+            self.regex_allowed = false;
+            cleaned.push_str("\"\"");
+            return index + 1;
+        }
+        index + 1
+    }
+
+    fn single_quote_step(
+        &mut self,
+        characters: &[char],
+        index: usize,
+        cleaned: &mut String,
+        word: &mut String,
+    ) -> usize {
+        finish_word(&mut self.regex_allowed, word);
+        if self.allow_lifetime && !is_char_literal(characters, index) {
+            cleaned.push('\'');
+        } else {
+            self.quote = Some('\'');
+            self.regex_allowed = false;
+        }
+        index + 1
+    }
+
+    fn regex_step(&mut self, characters: &[char], index: usize, cleaned: &mut String) -> usize {
+        let current = characters[index];
+        if current == '\\' {
+            return index + 2;
+        }
+        if self.regex_class {
+            if current == ']' {
+                self.regex_class = false;
+            }
+            return index + 1;
+        }
+        match current {
+            '[' => {
+                self.regex_class = true;
+                index + 1
+            }
+            '/' => {
+                self.regex = false;
+                self.regex_allowed = false;
+                cleaned.push_str("\"\"");
+                index + 1
+            }
+            _ => index + 1,
+        }
+    }
+}
+
+fn finish_word(regex_allowed: &mut bool, word: &mut String) {
+    if word.is_empty() {
+        return;
+    }
+    *regex_allowed = REGEX_KEYWORDS.contains(&word.as_str());
+    word.clear();
+}
+
+fn is_regex_operator(character: char) -> bool {
+    matches!(
+        character,
+        '(' | '[' | '{' | ',' | ';' | '=' | ':' | '!' | '?' | '+' | '-' | '*' | '%' | '&'
+            | '|' | '^' | '~'
+    )
 }
 
 fn is_char_literal(characters: &[char], start: usize) -> bool {
     match characters.get(start + 1) {
-        Some('\\') => {
-            let mut index = start + 2;
-            while index < characters.len() {
-                if characters[index] == '\'' {
-                    return true;
-                }
-                index += 1;
-            }
-            false
-        }
+        Some('\\') => characters[start + 2..].contains(&'\''),
         Some(_) => characters.get(start + 2) == Some(&'\''),
         None => false,
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn hundred_line_function(name: &str) -> String {
+        format!("function {name}() {{\n{} }}\n", "  value += 1;\n".repeat(98))
+    }
+    fn assert_over(source: &str, name: &str) {
+        let span = function_spans("js", source).into_iter().find(|s| s.name == name).expect("function span");
+        assert_eq!(span.lines, 100);
+        assert!(span.lines > 80, "{name} must be OVER");
+    }
+    #[test]
+    fn detects_functions_after_regex_literals_isolated() {
+        let a = format!("const a = text.replace(/'/g, \"\");\n{}", hundred_line_function("fnA"));
+        let b = format!("const b = text.replace(/[\"']/g, \"\");\n{}", hundred_line_function("fnB"));
+        let c = format!("function c(s) {{ return /'/g.test(s); }}\n{}", hundred_line_function("fnC"));
+        assert_over(&a, "fnA");
+        assert_over(&b, "fnB");
+        assert_over(&c, "fnC");
+    }
+    #[test]
+    fn detects_functions_after_regex_literals_combined() {
+        let source = format!(
+            "const a = text.replace(/'/g, \"\");\n{}\
+             const b = text.replace(/[\"']/g, \"\");\n{}\
+             function c(s) {{ return /'/g.test(s); }}\n{}",
+            hundred_line_function("fnA"), hundred_line_function("fnB"), hundred_line_function("fnC")
+        );
+        for name in ["fnA", "fnB", "fnC"] { assert_over(&source, name); }
+    }
+    #[test]
+    fn handles_regex_escapes_and_character_classes() {
+        let line = "const c = text.replace(/['\"\\/\\\\]/g, \"\");\n";
+        assert_over(&format!("{line}{}", hundred_line_function("fnEsc")), "fnEsc");
     }
 }

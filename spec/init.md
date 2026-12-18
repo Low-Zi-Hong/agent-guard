@@ -8,11 +8,12 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
 
 ### `InitOptions`
 
-- **Input Format**: Parsed `--apps` names and `--force`.
+- **Input Format**: Parsed `--apps` names and `--force`, plus `--run`.
 - **Output Format**: Options consumed by `run`.
 - **Brief Process**:
   - Store the requested app names.
   - Store whether existing files may be overwritten.
+  - Store whether a detected local agent CLI should run.
 - **Helper Functions**: None.
 
 ## Functions
@@ -24,9 +25,20 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
 - **Brief Process**:
   - Resolve the project name and app layouts.
   - Scaffold governance files and app directories.
-  - Configure Git hooks when `.git` exists.
-  - Initialize `.file-sizes.json` and print every path log line.
-- **Helper Functions**: `project_name`, `build_apps`, `scaffold_governance`, `scaffold_apps`, `configure_git_hooks`, `initialize_baseline`.
+  - Refresh the `agents-exm.zip` cache and unpack it into `.agents/`.
+  - Configure Git hooks, initialize `.file-sizes.json`, and print every log line.
+  - After success, launch a detected agent CLI or print the `.agents/init.md` prompt.
+- **Helper Functions**: `project_name`, `build_apps`, `scaffold_governance`, `scaffold_apps`, `agent_exm::prepare`, `configure_git_hooks`, `initialize_baseline`, `finish_agent_handoff`.
+
+### `finish_agent_handoff(root, init_md_ready, run) -> Result<(), String>`
+
+- **Input Format**: Workspace root, `.agents/init.md` readiness flag, and the `--run` flag.
+- **Output Format**: `Ok(())` or a readable agent handoff error.
+- **Brief Process**:
+  - Fail when `--run` is requested without `.agents/init.md`.
+  - Do nothing when the prompt is unavailable and `--run` is false.
+  - Launch the detected agent CLI when `--run` is set; otherwise print the prompt.
+- **Helper Functions**: `agent_exm::run_agent`, `agent_exm::print_prompt`.
 
 ### `project_name(root) -> String`
 

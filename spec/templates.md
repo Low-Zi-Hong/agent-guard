@@ -22,9 +22,9 @@ Stores English templates and template builders written by `agent-guard init`.
 - **Output Format**: Starter `.agents/rules.md` content.
 - **Brief Process**:
   - Start without a preset version header so `update` replaces the starter dynamically.
-  - Summarize the single AI entry point and size budgets.
-  - Document mirrored specs, pure source directories, and handoffs.
-  - State execution and commit discipline.
+  - Summarize the single AI entry point, size budgets, CSS/HTML exclusion, and no-minify rule.
+  - Document optional mirrored specs and handoff log, pure source directories, and missing-baseline behavior.
+  - State run-check-once, terminal-disabled honesty, and commit discipline.
 - **Helper Functions**: None.
 
 ### `SKILL_TEMPLATE`
@@ -33,9 +33,9 @@ Stores English templates and template builders written by `agent-guard init`.
 - **Output Format**: Agent skill Markdown with YAML frontmatter.
 - **Brief Process**:
   - Declare `name: agent-guard` and a description.
-  - Document `count <paths> --json` and `countline`.
-  - Document `check --json`, `baseline`, and `update`.
-  - Describe the JSON fields and exit-code contract.
+  - Document `count <paths> --json` and `countline` as targeted inspection tools.
+  - Document terse `check`/`check --all`, `check --json`, `baseline`, and `update`.
+  - Describe incremental defaults, JSON fields, exit codes, and no-minify/terminal-disabled workflow rules.
 - **Helper Functions**: None.
 
 ### `HANDOFF_TEMPLATE`
@@ -76,8 +76,8 @@ Stores English templates and template builders written by `agent-guard init`.
 - **Output Format**: Root `AGENTS.md` content with just-in-time spec loading and the repository map.
 - **Brief Process**:
   - Render the Just-In-Time Spec Loading rules and Repository Map near the top.
-  - Document the session loop and per-app routing table.
-  - List commands, forbidden dependencies, and working rules.
+  - Document the session loop, per-app routing table, and `check`/`check --all` commands.
+  - List forbidden dependencies, no-minify/CSS exclusion, terminal-disabled honesty, and working rules.
 - **Helper Functions**: `app_path`, `push_jit_spec_loading`, `push_repository_map`.
 
 ### `push_jit_spec_loading(out)`
@@ -106,7 +106,7 @@ Stores English templates and template builders written by `agent-guard init`.
 - **Output Format**: `agent-guard.toml` content.
 - **Brief Process**:
   - Write the default thresholds and policy flags.
-  - Set `spec_mirror_mode = "warn"`.
+  - Set opt-in defaults `spec_mirror_mode = "off"` and `enforce_handoff = false`.
   - Emit `[presets]` with the default GitHub repository and rules mapping.
   - Emit one `[[apps]]` table per app with `name`, `root`, `src_dir`, and `spec_dir`.
 - **Helper Functions**: None.
