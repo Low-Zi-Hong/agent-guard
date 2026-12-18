@@ -331,7 +331,9 @@ fn push_jit_spec_loading(out: &mut String) {
         "\n## Just-In-Time Spec Loading (Save Tokens — Do NOT Bulk-Read `spec/`)\n\n\
          Never scan or read the entire `spec/` directory upfront. Load mirrored specs strictly on demand using 1-to-1 path mapping (`<app>/src/<path>.<ext>` -> `<app>/spec/<path>.md`):\n\n\
          1. **Before Modifying a File**: Read ONLY its mirrored `<app>/spec/<path>.md` first to check existing contracts, then open the source file.\n\
-         2. **Before Calling/Importing Another Module**: Read ONLY that module's `<app>/spec/<path>.md` (`In / Out / Flow`). Do **NOT** read the raw source file of a dependency unless its spec is missing or broken.\n\
+         2. **Before Calling/Importing Another Module**: Read ONLY that module's \
+         `<app>/spec/<path>.md` (`In / Out / Flow`). Do **NOT** read the raw source file of a \
+         dependency unless its spec is missing or broken.\n\
          3. **Directory Map Routing**: Use the Repository Map below to locate the right module first—never grep or read unrelated directories.\n",
     );
 }
@@ -366,7 +368,10 @@ pub fn agent_config_template(apps: &[AppConfig]) -> String {
          max_file_lines = 600\n\
          max_function_lines = 80\n\
          max_markdown_lines = 250\n\
+         max_line_length = 200\n\
+         forbidden_paths_mode = \"error\"\n\
          enforce_claude_pointer = true\n\
+         pointer_files = [\"CLAUDE.md\"]\n\
          forbid_md_in_src = true\n\
          spec_mirror_mode = \"off\"\n\
          enforce_handoff = false\n\
@@ -388,6 +393,43 @@ pub fn agent_config_template(apps: &[AppConfig]) -> String {
         );
     }
     out
+}
+
+/// GitHub Actions workflow installed by `agent-guard init`.
+pub fn agent_guard_workflow_template() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let url = format!(
+        "https://github.com/Low-Zi-Hong/agent-guard/releases/download/v{version}/agent-guard-linux-x86_64"
+    );
+    format!(
+        r#"name: agent-guard
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install agent-guard v{version}
+        run: |
+          curl -fsSL -o agent-guard \
+            {url}
+          chmod +x agent-guard
+          sudo mv agent-guard /usr/local/bin/agent-guard
+
+      - name: Run agent-guard
+        run: agent-guard check --all
+"#
+    )
 }
 
 fn app_path(app: &AppConfig, child: &str) -> String {

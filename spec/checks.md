@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Runs architecture policy checks for the `CLAUDE.md` pointer, Markdown inside source directories, 1:1 spec mirrors, and the opt-in handoff log; collects errors and warnings without stopping early and attaches terse text diagnostics.
+Runs architecture policy checks for configured pointer files, Markdown inside source directories, 1:1 spec mirrors plus spec cleanliness, the opt-in handoff log, and Git-tracked forbidden paths; collects errors, warnings, and INFO lines without stopping early and attaches terse text diagnostics.
 
 ## Types
 
@@ -19,11 +19,11 @@ Runs architecture policy checks for the `CLAUDE.md` pointer, Markdown inside sou
 ### `PolicyReport`
 
 - **Input Format**: Accumulated by the policy checks.
-- **Output Format**: Separate `errors` and `warnings` lists.
+- **Output Format**: Separate `errors`, `warnings`, and `infos` lists.
 - **Brief Process**:
-  - Errors fail the check; warnings do not.
+  - Errors fail the check; warnings and INFO lines do not.
   - Provide separate push helpers for each list.
-- **Helper Functions**: `push_error`, `push_warning`.
+- **Helper Functions**: `push_error`, `push_warning`, `push_info`.
 
 ## Functions
 
@@ -33,9 +33,10 @@ Runs architecture policy checks for the `CLAUDE.md` pointer, Markdown inside sou
 - **Output Format**: Combined errors and warnings from every policy check.
 - **Brief Process**:
   - Resolve the effective app list.
-  - Run pointer, pure-source, spec-mirror, and opt-in handoff checks with changed-file filtering.
+  - Run pointer, pure-source, spec-mirror/cleanliness, and opt-in handoff checks with changed-file filtering.
+  - Run the forbidden-path check for the whole tracked tree and collect any INFO lines.
   - Return the accumulated report.
-- **Helper Functions**: `check_claude_pointer`, `check_source_markdown`, `check_spec_mirrors`, `check_handoff`, `is_selected`.
+- **Helper Functions**: `check_pointer_files`, `check_source_markdown`, `check_spec_mirrors`, `check_handoff`, `crate::forbidden::check`, `is_selected`.
 
 ### `is_selected(changed, relative) -> bool`
 
@@ -66,15 +67,16 @@ Runs architecture policy checks for the `CLAUDE.md` pointer, Markdown inside sou
   - Leave JSON serialization unchanged because diagnostics are skipped in JSON.
 - **Helper Functions**: `Finding::new`, `Finding::with_diagnostic`.
 
-### `check_claude_pointer(root, enabled, changed, report)`
+### `check_pointer_files(root, config, changed, report)` and `check_pointer_file(root, relative, report)`
 
-- **Input Format**: Workspace root, enforcement flag, changed path set, and report.
-- **Output Format**: Adds `CLAUDE.md:1 claude_pointer 0/1` error text with hint `write the exact one-line pointer to CLAUDE.md`.
+- **Input Format**: Workspace root, loaded config, changed path set, report, and one configured pointer file.
+- **Output Format**: Adds `claude_pointer 0/1` for `CLAUDE.md` or `pointer_file 0/1` for other listed files, with exact one-line pointer requirement.
 - **Brief Process**:
-  - Skip when disabled or when `CLAUDE.md` is outside the changed scope.
-  - Read `CLAUDE.md` and trim whitespace.
-  - Require exactly `CLAUDE_POINTER`.
-- **Helper Functions**: `is_selected`, `Diagnostic::new`.
+  - Iterate `effective_pointer_files()`, which is empty when legacy `enforce_claude_pointer = false`.
+  - Skip files outside the changed scope.
+  - Read and trim each listed file; require exactly `CLAUDE_POINTER`.
+  - Keep the legacy `CLAUDE.md` rule label and hint unchanged.
+- **Helper Functions**: `AgentGuardConfig::effective_pointer_files`, `is_selected`, `read_to_string`, `PolicyViolation::with_diagnostic`, `Diagnostic::new`.
 
 ### `check_source_markdown(root, apps, enabled, changed, report)`
 
@@ -96,7 +98,29 @@ Runs architecture policy checks for the `CLAUDE.md` pointer, Markdown inside sou
   - Walk each app's `src_dir` and keep selected primary source files.
   - Require `<spec_dir>/<relative-path>.md` for each source file.
   - Report unreadable source directories as `spec_error 0/1`.
-- **Helper Functions**: `collect_files`, `is_primary_source`, `display_path`, `push_spec`, `is_selected`, `Diagnostic::new`.
+  - Run spec cleanliness (`check_spec_cleanliness`) for each app only when the mode is not `Off`.
+- **Helper Functions**: `collect_files`, `is_primary_source`, `check_spec_cleanliness`, `display_path`, `push_spec`, `is_selected`, `Diagnostic::new`.
+
+### `check_spec_cleanliness(root, app, strict, changed, report)`
+
+- **Input Format**: Workspace root, one app, strict flag, changed path set, and report.
+- **Output Format**: Emits `spec_orphan 1/0` (WARN or FAIL per mode) for orphan specs and `spec_stub <n>/5` (always WARN) for stubs with fewer than five non-blank lines.
+- **Brief Process**:
+  - Skip when the spec directory is missing; recursively collect and sort spec files.
+  - Ignore files outside changed scope and anything that is not `.md` (including `.gitkeep`).
+  - Report an orphan when no supported source file shares the spec stem under `src_dir`.
+  - Report a stub when the Markdown file has fewer than five non-blank lines.
+- **Helper Functions**: `collect_files`, `has_matching_source`, `display_path`, `is_markdown`, `is_selected`, `push_spec`, `Diagnostic::new`.
+
+### `has_matching_source(source_dir, spec_relative) -> bool`
+
+- **Input Format**: Source directory and spec path relative to the spec directory.
+- **Output Format**: `true` when a sibling source file with the same stem and a supported extension exists.
+- **Brief Process**:
+  - Strip the `.md` extension and resolve the matching parent under `source_dir`.
+  - Read the target source directory and compare each regular file's stem and extension.
+  - Require the extension to pass `is_source_extension`.
+- **Helper Functions**: `fs::read_dir`, `is_source_extension`.
 
 ### `check_handoff(root, enabled, changed, report)`
 

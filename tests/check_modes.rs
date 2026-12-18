@@ -213,7 +213,11 @@ fn check_all_scans_unchanged_committed_files() {
 
     let incremental = repo.run(&["check"]);
     assert!(incremental.status.success(), "stderr:\n{}", stderr(&incremental));
-    assert_eq!(stdout(&incremental).trim(), "OK");
+    assert_eq!(stdout(&incremental), "OK\n");
+    assert_eq!(
+        stderr(&incremental),
+        "INFO 0 files checked; use --all in CI\n"
+    );
 
     let full = repo.run(&["check", "--all"]);
     assert_eq!(full.status.code(), Some(1));
@@ -266,8 +270,11 @@ fn check_skips_deleted_files_in_incremental_scan() {
 
     let output = repo.run(&["check"]);
     assert!(output.status.success(), "stderr:\n{}", stderr(&output));
-    assert_eq!(stdout(&output).trim(), "OK");
-    assert_eq!(stderr(&output), "");
+    assert_eq!(stdout(&output), "OK\n");
+    assert_eq!(
+        stderr(&output),
+        "INFO 0 files checked; use --all in CI\n"
+    );
 }
 
 #[test]

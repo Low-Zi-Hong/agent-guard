@@ -107,7 +107,10 @@ fn valid_repo() -> TestRepo {
         "src/lib.rs",
         "pub fn add(left: i32, right: i32) -> i32 {\n    left + right\n}\n",
     );
-    repo.write("spec/lib.md", "# lib\n\nAdds two numbers.\n");
+    repo.write(
+        "spec/lib.md",
+        "# lib\n\n## add\n\n- Input: two numbers\n- Output: sum\n- Flow: add\n- Helpers: none\n",
+    );
     repo
 }
 

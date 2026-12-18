@@ -1,7 +1,9 @@
 //! Terse check diagnostics and assumption observation counting.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::process::ExitCode;
 
 use ignore::WalkBuilder;
 
@@ -20,6 +22,7 @@ pub struct Diagnostic {
     pub actual: usize,
     pub limit: usize,
     pub hint: String,
+    pub more: Option<usize>,
 }
 
 impl Diagnostic {
@@ -39,13 +42,24 @@ impl Diagnostic {
             actual,
             limit,
             hint: hint.into(),
+            more: None,
         }
+    }
+
+    /// Record additional findings hidden behind this one line.
+    pub fn with_more(mut self, more: usize) -> Self {
+        self.more = Some(more);
+        self
     }
 
     /// Render `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`.
     pub fn render(&self, level: &str) -> String {
+        let more = match self.more {
+            Some(count) => format!(" (+{count} more)"),
+            None => String::new(),
+        };
         format!(
-            "{level} {}:{} {} {}/{} → {}",
+            "{level} {}:{} {} {}/{}{more} → {}",
             self.path, self.line, self.rule_id, self.actual, self.limit, self.hint
         )
     }
@@ -68,6 +82,58 @@ pub fn assumption_line(count: usize) -> Option<String> {
     })
 }
 
+/// Return one summary line for code files whose functions could not be parsed.
+pub fn skipped_line(unsupported: &BTreeMap<String, usize>) -> Option<String> {
+    let total: usize = unsupported.values().sum();
+    if total == 0 {
+        return None;
+    }
+    let breakdown: Vec<String> = unsupported
+        .iter()
+        .map(|(extension, count)| format!(".{extension} ×{count}"))
+        .collect();
+    Some(format!(
+        "INFO skipped {total} unsupported files ({})",
+        breakdown.join(", ")
+    ))
+}
+
+/// Render the human-readable check report and return its exit code.
+pub fn print_report(
+    errors: &[Finding],
+    warnings: &[Finding],
+    assumptions: usize,
+    empty_incremental: bool,
+    unsupported: &BTreeMap<String, usize>,
+    infos: &[String],
+) -> ExitCode {
+    for warning in warnings {
+        eprintln!("{}", format_finding("WARN", warning));
+    }
+    let code = if errors.is_empty() {
+        println!("OK");
+        if empty_incremental {
+            eprintln!("INFO 0 files checked; use --all in CI");
+        }
+        ExitCode::SUCCESS
+    } else {
+        for error in errors {
+            eprintln!("{}", format_finding("FAIL", error));
+        }
+        ExitCode::FAILURE
+    };
+    for info in infos {
+        eprintln!("{info}");
+    }
+    if let Some(line) = skipped_line(unsupported) {
+        eprintln!("{line}");
+    }
+    if let Some(line) = assumption_line(assumptions) {
+        eprintln!("{line}");
+    }
+    code
+}
+
 fn fallback_diagnostic(finding: &Finding) -> Diagnostic {
     let path = finding.path.clone().unwrap_or_else(|| finding.rule.clone());
     let (rule_id, hint) = fallback_rule(&finding.rule);
@@ -82,6 +148,11 @@ fn fallback_rule(rule: &str) -> (&'static str, &'static str) {
         "CLAUDE" => (
             "claude_pointer",
             "write the exact one-line pointer to CLAUDE.md",
+        ),
+        "POINTER" => ("pointer_file", "write the exact one-line pointer to the file"),
+        "FORBIDDEN" => (
+            "forbidden_path",
+            "git rm --cached it and add to .gitignore",
         ),
         "SRC" => ("md_in_src", "move markdown out of source directory"),
         "SPEC" => (
@@ -100,6 +171,7 @@ fn fallback_rule(rule: &str) -> (&'static str, &'static str) {
             "preset",
             "fix preset configuration or network access, then rerun",
         ),
+        "LINE LENGTH" => ("line_length", "split the line; do not minify"),
         _ if rule.ends_with("FUNCTION") => {
             ("fn_lines", "extract helper functions; do not collapse lines")
         }

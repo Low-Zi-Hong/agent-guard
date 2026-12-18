@@ -1,4 +1,4 @@
-<!-- agent-guard-preset: rules.md@0.1.3 -->
+<!-- agent-guard-preset: rules.md@0.1.4 -->
 
 # Universal Engineering & Agent Rules
 

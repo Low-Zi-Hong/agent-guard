@@ -5,14 +5,15 @@ use std::path::Path;
 use std::process::Command;
 
 use crate::agent_exm;
+use crate::forbidden::append_gitignore;
 use crate::models::{
     AgentGuardConfig, AppConfig, Config, Limits, AGENT_CONFIG_FILE, CLAUDE_POINTER, CONFIG_FILE,
 };
 use crate::ratchet::baseline_from_scan;
 use crate::scanner::scan_workspace;
 use crate::templates::{
-    agent_config_template, agents_template, app_readme_template, project_readme_template,
-    HANDOFF_TEMPLATE, PRE_COMMIT_HOOK, RULES_TEMPLATE, SKILL_TEMPLATE,
+    agent_config_template, agent_guard_workflow_template, agents_template, app_readme_template,
+    project_readme_template, HANDOFF_TEMPLATE, PRE_COMMIT_HOOK, RULES_TEMPLATE, SKILL_TEMPLATE,
 };
 
 /// Options accepted by `agent-guard init`.
@@ -34,6 +35,7 @@ pub fn run(options: &InitOptions) -> Result<(), String> {
     let result = (|| -> Result<(), String> {
         scaffold_governance(&root, &project, &apps, options.force, &mut log)?;
         scaffold_apps(&root, &apps, options.force, &mut log)?;
+        append_gitignore(&root, &mut log)?;
         init_md_ready = agent_exm::prepare(&root, options.force, &mut log)?;
         configure_git_hooks(&root, &mut log);
         initialize_baseline(&root, options.force, &mut log)?;
@@ -138,6 +140,13 @@ fn scaffold_governance(
         log,
     )?;
     write(root, ".agents/archive/.gitkeep", "", force, log)?;
+    write(
+        root,
+        ".github/workflows/agent-guard.yml",
+        &agent_guard_workflow_template(),
+        force,
+        log,
+    )?;
     write(root, ".githooks/pre-commit", PRE_COMMIT_HOOK, force, log)?;
     mark_executable(&root.join(".githooks/pre-commit"))?;
     Ok(())

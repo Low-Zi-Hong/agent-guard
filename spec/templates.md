@@ -105,10 +105,21 @@ Stores English templates and template builders written by `agent-guard init`.
 - **Input Format**: Resolved app list.
 - **Output Format**: `agent-guard.toml` content.
 - **Brief Process**:
-  - Write the default thresholds and policy flags.
+  - Write the default thresholds and policy flags, including `max_line_length = 200`.
+  - Set `forbidden_paths_mode = "error"` and `pointer_files = ["CLAUDE.md"]` while keeping `enforce_claude_pointer = true`.
   - Set opt-in defaults `spec_mirror_mode = "off"` and `enforce_handoff = false`.
   - Emit `[presets]` with the default GitHub repository and rules mapping.
   - Emit one `[[apps]]` table per app with `name`, `root`, `src_dir`, and `spec_dir`.
+- **Helper Functions**: None.
+
+### `agent_guard_workflow_template() -> String`
+
+- **Input Format**: Compile-time package version.
+- **Output Format**: `.github/workflows/agent-guard.yml` content.
+- **Brief Process**:
+  - Pin the release download URL to `v<CARGO_PKG_VERSION>` and the Linux x86_64 asset.
+  - Install the binary into `/usr/local/bin/agent-guard`.
+  - Run `agent-guard check --all` on push to `main` and pull requests.
 - **Helper Functions**: None.
 
 ### `app_path(app, child) -> String`

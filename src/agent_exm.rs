@@ -512,16 +512,16 @@ mod tests {
     #[test]
     fn parses_release_asset_and_rejects_missing_asset() {
         let body = r#"{
-            "tag_name": "v0.1.3",
+            "tag_name": "v0.1.4",
             "assets": [{
                 "name": "agents-exm.zip",
                 "browser_download_url": "https://example.test/agents-exm.zip"
             }]
         }"#;
         let release = parse_release(body).expect("release must parse");
-        assert_eq!(release.tag, "v0.1.3");
+        assert_eq!(release.tag, "v0.1.4");
         assert_eq!(release.asset_url, "https://example.test/agents-exm.zip");
-        assert!(parse_release(r#"{"tag_name":"v0.1.3","assets":[]}"#).is_err());
+        assert!(parse_release(r#"{"tag_name":"v0.1.4","assets":[]}"#).is_err());
         assert!(parse_release(r#"{"tag_name":"","assets":[]}"#).is_err());
     }
 

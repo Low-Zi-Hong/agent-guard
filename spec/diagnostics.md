@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the shared terse diagnostic contract for `agent-guard check`, renders findings as `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`, and counts non-blocking `[ASSUMPTION]` observations in eligible source code files for incremental and full scans.
+Defines the shared terse diagnostic contract for `agent-guard check`, renders findings as `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> (+<more> more) → <fix_hint>`, prints the text report with zero-file, skip, INFO, and assumption summaries, and counts non-blocking `[ASSUMPTION]` observations in eligible source code files for incremental and full scans.
 
 ## Constants
 
@@ -22,10 +22,11 @@ Defines the shared terse diagnostic contract for `agent-guard check`, renders fi
 - **Input Format**: Resolved path, 1-based line, rule identifier, actual count, limit count, and fix hint.
 - **Output Format**: Structured fields rendered into one terse diagnostic line.
 - **Brief Process**:
-  - Store path, line, rule ID, actual/limit pair, and hint.
+  - Store path, line, rule ID, actual/limit pair, hint, and optional additional-finding count.
   - Render `LEVEL` passed by the caller so errors become `FAIL` and warnings become `WARN`.
+  - Insert ` (+N more)` between the ratio and arrow only when `more` is set.
   - Keep rendering independent from JSON serialization.
-- **Helper Functions**: `Diagnostic::new`, `Diagnostic::render`.
+- **Helper Functions**: `Diagnostic::new`, `Diagnostic::with_more`, `Diagnostic::render`.
 
 ## Functions
 
@@ -38,14 +39,23 @@ Defines the shared terse diagnostic contract for `agent-guard check`, renders fi
   - Store the numeric line, actual, and limit fields.
 - **Helper Functions**: None.
 
+### `Diagnostic::with_more(more) -> Self`
+
+- **Input Format**: Additional hidden finding count.
+- **Output Format**: Updated `Diagnostic` carrying `Some(more)`.
+- **Brief Process**:
+  - Store the count for text rendering.
+  - Return the diagnostic for builder-style chaining.
+- **Helper Functions**: None.
+
 ### `Diagnostic::render(level) -> String`
 
 - **Input Format**: Diagnostic fields and a level label (`FAIL`, `WARN`, or another caller-supplied level).
-- **Output Format**: `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`.
+- **Output Format**: `<LEVEL> <path>:<line> <rule_id> <actual>/<limit>[ (+<more> more)] → <fix_hint>`.
 - **Brief Process**:
   - Format the level, path, 1-based line, rule ID, and actual/limit pair.
+  - When `more` is present, append ` (+N more)` before the arrow.
   - Append the Unicode arrow and fix hint.
-  - Keep spacing and separators exact for CLI tests.
 - **Helper Functions**: None.
 
 ### `format_finding(level, finding) -> String`
@@ -68,13 +78,36 @@ Defines the shared terse diagnostic contract for `agent-guard check`, renders fi
   - Append the line at the very end in text mode only; never carry an exit-code decision.
 - **Helper Functions**: None.
 
+### `skipped_line(unsupported) -> Option<String>`
+
+- **Input Format**: Map of lowercase unsupported code extensions to file counts.
+- **Output Format**: One `INFO skipped <N> unsupported files (<extension breakdown>)` line, or `None` when empty.
+- **Brief Process**:
+  - Sum all counts and return `None` when zero.
+  - Render each extension as `.<ext> ×<count>` in map iteration order.
+  - Join entries with `, ` inside parentheses.
+- **Helper Functions**: None.
+
+### `print_report(errors, warnings, assumptions, empty_incremental, unsupported, infos) -> ExitCode`
+
+- **Input Format**: Collected error and warning findings, observed assumption count, empty-incremental flag, unsupported-file counts by extension, and extra INFO lines.
+- **Output Format**: `0` when no errors exist, otherwise `1`; stdout is strictly `OK` on success; diagnostics and INFO summaries go to stderr.
+- **Brief Process**:
+  - Print each warning to stderr as `WARN <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`.
+  - On success print `OK` to stdout; emit `INFO 0 files checked; use --all in CI` to stderr when a clean incremental scan selected zero files.
+  - On failure print each `FAIL` line to stderr and return failure.
+  - Append supplied `infos` lines, then `skipped_line` and `assumption_line`, to stderr without changing the exit code.
+  - Keep JSON output unchanged because `print_report` is used only in text mode.
+- **Helper Functions**: `format_finding`, `skipped_line`, `assumption_line`.
+
 ### `fallback_diagnostic(finding)` and `fallback_rule(rule)`
 
 - **Input Format**: One finding without attached diagnostic metadata, or its legacy rule label.
 - **Output Format**: Best-effort `Diagnostic` and rule-ID/fix-hint pair.
 - **Brief Process**:
   - Use the finding path, falling back to the rule label.
-  - Map stale-cap, policy, scope, and fallback rule names to terse IDs and hints.
+  - Map stale-cap, pointer, forbidden, policy, line-length, scope, and fallback rule names to terse IDs and hints.
+  - Map `LINE LENGTH` to `line_length` with the `split the line; do not minify` hint.
   - Default unknown rules to `check` / `fix the reported issue`.
 - **Helper Functions**: `Diagnostic::new`.
 

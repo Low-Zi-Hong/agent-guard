@@ -2,15 +2,71 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use ignore::{DirEntry, WalkBuilder};
+use ignore::{DirEntry, Walk, WalkBuilder};
 
-const SOURCE_EXTENSIONS: &[&str] = &["rs", "php", "ts", "tsx", "js", "jsx", "astro", "py"];
+use crate::cleaner::clean_lines;
+
+const SOURCE_EXTENSIONS: &[&str] = &[
+    "rs", "php", "ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "astro", "py",
+];
+const EXCLUDED_EXTENSIONS: &[&str] = &[
+    "css", "scss", "sass", "less", "styl", "html", "htm", "xhtml", "svg", "png", "jpg",
+    "jpeg", "gif", "webp", "bmp", "ico", "woff", "woff2", "ttf", "otf", "eot", "mp3",
+    "mp4", "wav", "ogg", "webm", "mov", "avi", "pdf", "zip", "gz", "tgz", "tar", "bz2",
+    "xz", "7z", "rar", "jar", "war", "class", "so", "dylib", "dll", "exe", "bin", "wasm",
+    "o", "a", "obj", "pdb", "map",
+];
+const NON_CODE_TEXT_EXTENSIONS: &[&str] = &[
+    "md", "markdown", "txt", "text", "rst", "adoc", "toml", "json", "jsonc", "json5",
+    "yaml", "yml", "ini", "cfg", "conf", "env", "properties", "csv", "tsv", "xml", "plist",
+    "log",
+];
 
 /// Return true when an extension belongs to a supported source language.
 pub fn is_source_extension(extension: &str) -> bool {
     SOURCE_EXTENSIONS
         .iter()
         .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+}
+
+/// Return true when an extension is a code language without function parsing.
+pub fn is_unsupported_code_extension(extension: &str) -> bool {
+    !is_source_extension(extension)
+        && !NON_CODE_TEXT_EXTENSIONS
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+        && !EXCLUDED_EXTENSIONS
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+}
+
+fn is_excluded_extension(extension: &str) -> bool {
+    EXCLUDED_EXTENSIONS
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(extension))
+}
+
+fn file_name(relative: &str) -> &str {
+    relative.rsplit('/').next().unwrap_or(relative)
+}
+
+fn is_lockfile(relative: &str) -> bool {
+    let name = file_name(relative).to_ascii_lowercase();
+    name.ends_with(".lock")
+        || name.ends_with(".lockb")
+        || name.contains(".lock.")
+        || name.contains("-lock.")
+        || name == "go.sum"
+        || name == "npm-shrinkwrap.json"
+        || name == "gradle.lockfile"
+}
+
+fn is_generated_asset(relative: &str) -> bool {
+    let name = file_name(relative).to_ascii_lowercase();
+    name.contains(".min.")
+        || name.contains("-min.")
+        || name.contains(".bundle.")
+        || name.contains(".chunk.")
 }
 
 const SKIPPED_DIRS: &[&str] = &[
@@ -32,6 +88,7 @@ pub struct ScanResult {
     pub files: BTreeMap<String, usize>,
     pub functions: BTreeMap<String, usize>,
     pub markdown: BTreeMap<String, usize>,
+    pub unsupported: BTreeMap<String, usize>,
 }
 
 /// One detected function with its 1-based start line and line span.
@@ -67,12 +124,8 @@ pub fn scan_workspace(
     scan_workspace_filtered(root, generated, None)
 }
 
-/// Walk the workspace and optionally restrict scanning to a set of relative paths.
-pub fn scan_workspace_filtered(
-    root: &Path,
-    generated: &BTreeMap<String, serde_json::Value>,
-    changed: Option<&BTreeSet<String>>,
-) -> ScanResult {
+/// Build an ignore-aware workspace walker shared by check subsystems.
+pub(crate) fn workspace_walk(root: &Path) -> Walk {
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(false)
@@ -82,13 +135,21 @@ pub fn scan_workspace_filtered(
         .require_git(false)
         .follow_links(false)
         .filter_entry(keep_entry);
+    builder.build()
+}
 
+/// Walk the workspace and optionally restrict scanning to a set of relative paths.
+pub fn scan_workspace_filtered(
+    root: &Path,
+    generated: &BTreeMap<String, serde_json::Value>,
+    changed: Option<&BTreeSet<String>>,
+) -> ScanResult {
     let generated_paths: BTreeSet<String> = generated
         .keys()
         .map(|key| key.replace('\\', "/"))
         .collect();
     let mut scan = ScanResult::default();
-    for entry in builder.build() {
+    for entry in workspace_walk(root) {
         let Ok(entry) = entry else { continue };
         if !entry.file_type().is_some_and(|kind| kind.is_file()) {
             continue;
@@ -102,12 +163,15 @@ pub fn scan_workspace_filtered(
         if changed.is_some_and(|paths| !paths.contains(&relative)) {
             continue;
         }
-        let Some(extension) = file_extension(&relative) else {
+        let Some(extension) = scanned_extension(&relative) else {
             continue;
         };
         let Ok(content) = fs::read_to_string(entry.path()) else {
             continue;
         };
+        if content.contains('\0') {
+            continue;
+        }
         scan_file(&relative, &extension, &content, &mut scan);
     }
     scan
@@ -123,7 +187,7 @@ pub fn keep_entry(entry: &DirEntry) -> bool {
     !SKIPPED_DIRS.iter().any(|skipped| *skipped == name.as_ref())
 }
 
-fn relative_path(root: &Path, path: &Path) -> Option<String> {
+pub(crate) fn relative_path(root: &Path, path: &Path) -> Option<String> {
     let relative = path.strip_prefix(root).ok()?;
     let parts: Vec<String> = relative
         .components()
@@ -132,12 +196,16 @@ fn relative_path(root: &Path, path: &Path) -> Option<String> {
     if parts.is_empty() { None } else { Some(parts.join("/")) }
 }
 
-fn file_extension(relative: &str) -> Option<String> {
+/// Classify a relative path as a measured text file extension, or skip it.
+pub(crate) fn scanned_extension(relative: &str) -> Option<String> {
+    if is_lockfile(relative) || is_generated_asset(relative) {
+        return None;
+    }
     let extension = Path::new(relative)
         .extension()?
         .to_str()?
         .to_ascii_lowercase();
-    if extension == "md" || is_source_extension(&extension) {
+    if extension == "md" || !is_excluded_extension(&extension) {
         Some(extension)
     } else {
         None
@@ -153,9 +221,13 @@ fn scan_file(relative: &str, extension: &str, content: &str, scan: &mut ScanResu
 
     let non_blank = lines.iter().filter(|line| !line.trim().is_empty()).count();
     scan.files.insert(relative.to_string(), non_blank);
-    for span in function_spans_from_lines(extension, &lines) {
-        let key = format!("{relative}::{}@{}", span.name, span.start_line);
-        scan.functions.insert(key, span.lines);
+    if is_source_extension(extension) {
+        for span in function_spans_from_lines(extension, &lines) {
+            let key = format!("{relative}::{}@{}", span.name, span.start_line);
+            scan.functions.insert(key, span.lines);
+        }
+    } else if is_unsupported_code_extension(extension) {
+        *scan.unsupported.entry(extension.to_string()).or_insert(0) += 1;
     }
 }
 
@@ -245,7 +317,10 @@ fn function_name(line: &str, extension: &str) -> Option<String> {
     if let Some(name) = arrow_assignment_name(line) {
         return Some(name);
     }
-    if matches!(extension, "js" | "jsx" | "ts" | "tsx" | "astro") {
+    if matches!(
+        extension,
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "astro"
+    ) {
         return method_name(line);
     }
     None
@@ -366,201 +441,6 @@ fn is_reserved(value: &str) -> bool {
     )
 }
 
-fn clean_lines(lines: &[&str], extension: &str) -> Vec<String> {
-    let mut cleaner = Cleaner {
-        block_comment: false,
-        quote: None,
-        regex: false,
-        regex_class: false,
-        regex_allowed: true,
-        allow_lifetime: extension == "rs",
-        regex_literals: matches!(extension, "js" | "jsx" | "ts" | "tsx" | "astro"),
-    };
-    lines.iter().map(|line| cleaner.clean_line(line)).collect()
-}
-
-const REGEX_KEYWORDS: &[&str] = &[
-    "return", "throw", "case", "in", "of", "typeof", "void", "delete", "new", "await", "yield",
-];
-
-#[derive(Debug)]
-struct Cleaner {
-    block_comment: bool,
-    quote: Option<char>,
-    regex: bool,
-    regex_class: bool,
-    regex_allowed: bool,
-    allow_lifetime: bool,
-    regex_literals: bool,
-}
-
-impl Cleaner {
-    fn clean_line(&mut self, line: &str) -> String {
-        let characters: Vec<char> = line.chars().collect();
-        let mut cleaned = String::with_capacity(line.len());
-        let mut word = String::new();
-        let mut index = 0;
-        while index < characters.len() {
-            let current = characters[index];
-            if self.block_comment {
-                index = self.block_comment_step(&characters, index);
-                continue;
-            }
-            if let Some(quote) = self.quote {
-                index = self.quote_step(&characters, index, quote, &mut cleaned);
-                continue;
-            }
-            if self.regex {
-                index = self.regex_step(&characters, index, &mut cleaned);
-                continue;
-            }
-            if current == '/' && characters.get(index + 1) == Some(&'/') {
-                break;
-            }
-            if current == '/' && characters.get(index + 1) == Some(&'*') {
-                self.block_comment = true;
-                index += 2;
-                continue;
-            }
-            if current == '/' && self.regex_literals {
-                finish_word(&mut self.regex_allowed, &mut word);
-                if self.regex_allowed {
-                    self.regex = true;
-                    self.regex_class = false;
-                    index += 1;
-                    continue;
-                }
-            }
-            if current == '#' && characters.get(index + 1) != Some(&'[') {
-                break;
-            }
-            if current == '"' || current == '`' {
-                finish_word(&mut self.regex_allowed, &mut word);
-                self.quote = Some(current);
-                self.regex_allowed = false;
-                index += 1;
-                continue;
-            }
-            if current == '\'' {
-                index = self.single_quote_step(&characters, index, &mut cleaned, &mut word);
-                continue;
-            }
-            if current.is_alphanumeric() || current == '_' || current == '$' {
-                word.push(current);
-                cleaned.push(current);
-                index += 1;
-                continue;
-            }
-            if current.is_whitespace() {
-                finish_word(&mut self.regex_allowed, &mut word);
-                cleaned.push(current);
-                index += 1;
-                continue;
-            }
-            finish_word(&mut self.regex_allowed, &mut word);
-            self.regex_allowed = is_regex_operator(current);
-            cleaned.push(current);
-            index += 1;
-        }
-        finish_word(&mut self.regex_allowed, &mut word);
-        if self.regex {
-            self.regex = false;
-            self.regex_class = false;
-            self.regex_allowed = false;
-        }
-        cleaned
-    }
-
-    fn block_comment_step(&mut self, characters: &[char], index: usize) -> usize {
-        if characters[index] == '*' && characters.get(index + 1) == Some(&'/') {
-            self.block_comment = false;
-            index + 2
-        } else {
-            index + 1
-        }
-    }
-
-    fn quote_step(&mut self, characters: &[char], index: usize, quote: char, cleaned: &mut String) -> usize {
-        let current = characters[index];
-        if current == '\\' {
-            return index + 2;
-        }
-        if current == quote {
-            self.quote = None;
-            self.regex_allowed = false;
-            cleaned.push_str("\"\"");
-            return index + 1;
-        }
-        index + 1
-    }
-
-    fn single_quote_step(
-        &mut self,
-        characters: &[char],
-        index: usize,
-        cleaned: &mut String,
-        word: &mut String,
-    ) -> usize {
-        finish_word(&mut self.regex_allowed, word);
-        if self.allow_lifetime && !is_char_literal(characters, index) {
-            cleaned.push('\'');
-        } else {
-            self.quote = Some('\'');
-            self.regex_allowed = false;
-        }
-        index + 1
-    }
-
-    fn regex_step(&mut self, characters: &[char], index: usize, cleaned: &mut String) -> usize {
-        let current = characters[index];
-        if current == '\\' {
-            return index + 2;
-        }
-        if self.regex_class {
-            if current == ']' {
-                self.regex_class = false;
-            }
-            return index + 1;
-        }
-        match current {
-            '[' => {
-                self.regex_class = true;
-                index + 1
-            }
-            '/' => {
-                self.regex = false;
-                self.regex_allowed = false;
-                cleaned.push_str("\"\"");
-                index + 1
-            }
-            _ => index + 1,
-        }
-    }
-}
-
-fn finish_word(regex_allowed: &mut bool, word: &mut String) {
-    if word.is_empty() {
-        return;
-    }
-    *regex_allowed = REGEX_KEYWORDS.contains(&word.as_str());
-    word.clear();
-}
-
-fn is_regex_operator(character: char) -> bool {
-    matches!(
-        character,
-        '(' | '[' | '{' | ',' | ';' | '=' | ':' | '!' | '?' | '+' | '-' | '*' | '%' | '&'
-            | '|' | '^' | '~'
-    )
-}
-
-fn is_char_literal(characters: &[char], start: usize) -> bool {
-    match characters.get(start + 1) {
-        Some('\\') => characters[start + 2..].contains(&'\''),
-        Some(_) => characters.get(start + 2) == Some(&'\''),
-        None => false,
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;

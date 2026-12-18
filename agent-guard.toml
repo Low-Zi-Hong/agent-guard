@@ -2,6 +2,7 @@
 max_file_lines = 600
 max_function_lines = 80
 max_markdown_lines = 250
+max_line_length = 200
 enforce_claude_pointer = true
 forbid_md_in_src = true
 spec_mirror_mode = "warn"
