@@ -2,18 +2,19 @@
 
 ## Purpose
 
-Runs architecture policy checks for the `CLAUDE.md` pointer, Markdown inside source directories, and 1:1 spec mirrors; collects errors and warnings without stopping early.
+Runs architecture policy checks for the `CLAUDE.md` pointer, Markdown inside source directories, 1:1 spec mirrors, and the opt-in handoff log; collects errors and warnings without stopping early and attaches terse text diagnostics.
 
 ## Types
 
 ### `PolicyViolation`
 
-- **Input Format**: Rule label, repository-relative path, and message.
-- **Output Format**: One printable policy finding.
+- **Input Format**: Rule label, repository-relative path, message, and optional `Diagnostic`.
+- **Output Format**: One printable policy finding for JSON and text reports.
 - **Brief Process**:
-  - Store `rule`, `path`, and `message`.
-  - Convert into a structured `Finding`.
-- **Helper Functions**: `PolicyViolation::new`, `PolicyViolation::finding`.
+  - Store `rule`, `path`, `message`, and optional diagnostic metadata.
+  - Allow callers to attach exact text-contract fields with `with_diagnostic`.
+  - Convert into a structured `Finding` while preserving JSON fields unchanged.
+- **Helper Functions**: `PolicyViolation::new`, `PolicyViolation::with_diagnostic`, `PolicyViolation::finding`.
 
 ### `PolicyReport`
 
@@ -45,53 +46,66 @@ Runs architecture policy checks for the `CLAUDE.md` pointer, Markdown inside sou
   - Otherwise test membership in the changed path set.
 - **Helper Functions**: None.
 
+### `PolicyViolation::with_diagnostic(diagnostic) -> Self`
+
+- **Input Format**: One text-contract `Diagnostic`.
+- **Output Format**: Policy violation carrying terse text metadata.
+- **Brief Process**:
+  - Store the diagnostic alongside rule, path, and message.
+  - Keep the JSON-facing fields unchanged.
+  - Return the updated violation for builder-style chaining.
+- **Helper Functions**: None.
+
 ### `PolicyViolation::finding() -> Finding`
 
-- **Input Format**: Stored rule, path, and message.
-- **Output Format**: Structured `Finding` with rule, path, and message.
+- **Input Format**: Stored rule, path, message, and optional diagnostic.
+- **Output Format**: Structured `Finding` with unchanged JSON fields plus optional text metadata.
 - **Brief Process**:
-  - Clone the path into `Some(...)`.
-  - Copy the rule and message into the finding.
-- **Helper Functions**: `Finding::new`.
+  - Clone the path into `Some(...)` and copy rule and message.
+  - Attach a cloned `Diagnostic` when present.
+  - Leave JSON serialization unchanged because diagnostics are skipped in JSON.
+- **Helper Functions**: `Finding::new`, `Finding::with_diagnostic`.
 
 ### `check_claude_pointer(root, enabled, changed, report)`
 
 - **Input Format**: Workspace root, enforcement flag, changed path set, and report.
-- **Output Format**: Adds an error for a missing or mismatched pointer.
+- **Output Format**: Adds `CLAUDE.md:1 claude_pointer 0/1` error text with hint `write the exact one-line pointer to CLAUDE.md`.
 - **Brief Process**:
   - Skip when disabled or when `CLAUDE.md` is outside the changed scope.
   - Read `CLAUDE.md` and trim whitespace.
   - Require exactly `CLAUDE_POINTER`.
-- **Helper Functions**: `is_selected`.
+- **Helper Functions**: `is_selected`, `Diagnostic::new`.
 
 ### `check_source_markdown(root, apps, enabled, changed, report)`
 
 - **Input Format**: Workspace root, app list, enforcement flag, changed path set, and report.
-- **Output Format**: Adds one error per selected Markdown file inside a source directory.
+- **Output Format**: Emits `md_in_src 1/0` for Markdown in source directories and `src_error 0/1` for unreadable directories.
 - **Brief Process**:
   - Skip when the check is disabled.
   - Walk each app's `src_dir`.
-  - Report unreadable directories and every selected `.md` file.
-- **Helper Functions**: `collect_files`, `is_markdown`, `display_path`, `is_selected`.
+  - Report unreadable directories and every selected `.md` file with `md_in_src`.
+  - Use hint `move markdown out of source directory`.
+- **Helper Functions**: `collect_files`, `is_markdown`, `display_path`, `is_selected`, `Diagnostic::new`.
 
 ### `check_spec_mirrors(root, apps, mode, changed, report)`
 
 - **Input Format**: Workspace root, app list, spec mirror mode, changed path set, and report.
-- **Output Format**: Adds missing-mirror findings as warnings or errors.
+- **Output Format**: Adds `spec_mirror 0/1` findings as `WARN` or `FAIL` with `create <spec_path> with In/Out/Flow contract`.
 - **Brief Process**:
   - Skip when `mode` is `Off`; use errors only for `Error`.
   - Walk each app's `src_dir` and keep selected primary source files.
   - Require `<spec_dir>/<relative-path>.md` for each source file.
-- **Helper Functions**: `collect_files`, `is_primary_source`, `display_path`, `push_spec`, `is_selected`.
+  - Report unreadable source directories as `spec_error 0/1`.
+- **Helper Functions**: `collect_files`, `is_primary_source`, `display_path`, `push_spec`, `is_selected`, `Diagnostic::new`.
 
 ### `check_handoff(root, enabled, changed, report)`
 
 - **Input Format**: Workspace root, handoff enforcement flag, changed path set, and report.
-- **Output Format**: Adds a `HANDOFF` error when an enabled handoff log is missing.
+- **Output Format**: Adds `handoff 0/1` error text for a missing `.agents/handoff.md`.
 - **Brief Process**:
   - Skip when disabled or when `.agents/handoff.md` is outside the changed scope.
-  - Report a missing `.agents/handoff.md` file.
-- **Helper Functions**: `is_selected`.
+  - Report a missing `.agents/handoff.md` file with hint `create .agents/handoff.md or set enforce_handoff = false`.
+- **Helper Functions**: `is_selected`, `Diagnostic::new`.
 
 ### `push_spec(report, strict, violation)`
 

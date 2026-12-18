@@ -1,6 +1,7 @@
 mod agent_exm;
 mod checks;
 mod count;
+mod diagnostics;
 mod init;
 mod models;
 mod presets;
@@ -17,6 +18,10 @@ use clap::{Parser, Subcommand};
 use serde::Serialize;
 
 use crate::checks::{run_policy_checks, PolicyViolation};
+use crate::diagnostics::{
+    assumption_line, count_added_assumptions, count_assumptions_in_file,
+    count_assumptions_in_workspace, format_finding, is_excluded_from_assumption_scan, Diagnostic,
+};
 use crate::init::InitOptions;
 use crate::models::{AgentGuardConfig, Config, Finding, Limits, AGENT_CONFIG_FILE, CONFIG_FILE};
 use crate::ratchet::{baseline_from_scan, evaluate};
@@ -152,7 +157,12 @@ fn run_check(sync: bool, json: bool, all: bool) -> ExitCode {
     let report = run_policy_checks(&root, &agent_config, changed.as_ref());
     warnings.extend(report.warnings.iter().map(PolicyViolation::finding));
     errors.extend(report.errors.iter().map(PolicyViolation::finding));
-    finish_check(json, &messages, &errors, &warnings)
+    let assumptions = if json {
+        0
+    } else {
+        assumption_count(&root, all, changed.as_ref())
+    };
+    finish_check(json, &messages, &errors, &warnings, assumptions)
 }
 
 fn sync_presets(
@@ -181,20 +191,41 @@ fn preset_finding(message: String) -> Finding {
         .strip_prefix("[PRESET] ")
         .unwrap_or(&message)
         .to_string();
-    Finding::new("PRESET", None, message)
+    let diagnostic = Diagnostic::new(
+        preset_path(&message),
+        1,
+        "preset",
+        0,
+        1,
+        "fix preset configuration or network access, then rerun",
+    );
+    Finding::new("PRESET", None, message).with_diagnostic(diagnostic)
+}
+
+fn preset_path(message: &str) -> String {
+    message
+        .split_once(": ")
+        .map(|(path, _)| path.trim())
+        .filter(|path| !path.is_empty() && !path.contains(' '))
+        .unwrap_or(AGENT_CONFIG_FILE)
+        .to_string()
 }
 
 fn preset_offline_warning(message: String) -> Finding {
+    let finding = preset_finding(message);
+    let wrapped = format!("sync failed; continuing offline: {}", finding.message);
     let Finding {
         rule,
         path,
-        message,
-    } = preset_finding(message);
-    Finding::new(
+        diagnostic,
+        ..
+    } = finding;
+    Finding {
         rule,
         path,
-        format!("sync failed; continuing offline: {message}"),
-    )
+        message: wrapped,
+        diagnostic,
+    }
 }
 
 #[derive(Serialize)]
@@ -210,6 +241,7 @@ fn finish_check(
     messages: &[String],
     errors: &[Finding],
     warnings: &[Finding],
+    assumptions: usize,
 ) -> ExitCode {
     if json {
         return print_check_json(messages, errors, warnings);
@@ -217,7 +249,7 @@ fn finish_check(
     for message in messages {
         println!("{message}");
     }
-    print_report(errors, warnings)
+    print_report(errors, warnings, assumptions)
 }
 
 fn print_check_json(
@@ -293,7 +325,17 @@ fn check_ratchet(
         match Config::load(&path) {
             Ok(config) => config,
             Err(error) => {
-                errors.push(Finding::new("RATCHET", Some(CONFIG_FILE.to_string()), error));
+                errors.push(
+                    Finding::new("RATCHET", Some(CONFIG_FILE.to_string()), error)
+                        .with_diagnostic(Diagnostic::new(
+                            CONFIG_FILE,
+                            1,
+                            "parse_error",
+                            0,
+                            1,
+                            "scanner could not parse file; fix syntax or inspect manually",
+                        )),
+                );
                 return;
             }
         }
@@ -351,6 +393,42 @@ fn changed_files(root: &Path) -> Option<BTreeSet<String>> {
     )
 }
 
+fn git_raw(root: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn assumption_count(root: &Path, all: bool, changed: Option<&BTreeSet<String>>) -> usize {
+    if all || changed.is_none() {
+        return count_assumptions_in_workspace(root);
+    }
+    let mut total = git_raw(root, &["diff", "--unified=0", "--no-color", "HEAD"])
+        .map(|diff| count_added_assumptions(&diff))
+        .unwrap_or(0);
+    let untracked = git_lines(root, &["ls-files", "--others", "--exclude-standard"])
+        .unwrap_or_default();
+    for relative in untracked {
+        if changed.is_some_and(|paths| !paths.contains(&relative)) {
+            continue;
+        }
+        if is_excluded_from_assumption_scan(&relative) {
+            continue;
+        }
+        let path = root.join(&relative);
+        if path.is_file() {
+            total += count_assumptions_in_file(&path);
+        }
+    }
+    total
+}
+
 fn scope_config(config: &mut Config, changed: &BTreeSet<String>) {
     config.caps.files.retain(|key, _| changed.contains(key));
     config.caps.markdown.retain(|key, _| changed.contains(key));
@@ -361,42 +439,23 @@ fn function_scope_changed(changed: &BTreeSet<String>, key: &str) -> bool {
     key.rsplit_once("::").is_some_and(|(path, _)| changed.contains(path))
 }
 
-fn print_report(errors: &[Finding], warnings: &[Finding]) -> ExitCode {
+fn print_report(errors: &[Finding], warnings: &[Finding], assumptions: usize) -> ExitCode {
     for warning in warnings {
-        eprintln!("warning: {}", issue_line(warning));
+        eprintln!("{}", format_finding("WARN", warning));
     }
-    if errors.is_empty() {
+    let code = if errors.is_empty() {
         println!("OK");
         ExitCode::SUCCESS
     } else {
         for error in errors {
-            eprintln!("{}", issue_line(error));
+            eprintln!("{}", format_finding("FAIL", error));
         }
         ExitCode::FAILURE
+    };
+    if let Some(line) = assumption_line(assumptions) {
+        eprintln!("{line}");
     }
-}
-
-fn issue_line(finding: &Finding) -> String {
-    let target = finding.path.as_deref().unwrap_or(&finding.rule);
-    format!("{target}: {} — {}", finding.message, issue_hint(&finding.rule))
-}
-
-fn issue_hint(rule: &str) -> &'static str {
-    if rule.contains("STALE CAP") {
-        return "remove the stale entry from .file-sizes.json";
-    }
-    match rule {
-        "CLAUDE" => "write the exact one-line pointer to CLAUDE.md",
-        "SRC" => "move Markdown files out of the source directory",
-        "SPEC" => "create the mirrored spec file or set spec_mirror_mode = \"off\"",
-        "HANDOFF" => "create .agents/handoff.md or set enforce_handoff = false",
-        "RATCHET" => "fix or regenerate .file-sizes.json with agent-guard baseline",
-        "PRESET" => "fix preset configuration or network access, then rerun",
-        _ if rule.ends_with("FUNCTION") => "split the function into smaller helpers; do not minify",
-        _ if rule.ends_with("MARKDOWN") => "shorten or split the document; do not minify",
-        _ if rule.ends_with("FILE") => "split into focused modules; do not minify",
-        _ => "fix the reported issue",
-    }
+    code
 }
 
 fn run_baseline() -> ExitCode {

@@ -89,7 +89,24 @@ Running `agent-guard` without a subcommand is the same as `agent-guard check`.
 | Handoff log | Off (opt-in) | Requires `.agents/handoff.md` when `enforce_handoff = true` |
 | Managed presets | `--sync` or auto | Pulls newer GitHub preset Markdown files before checks |
 
-By default, `check` scans only git-changed and untracked files (falling back to a full scan outside Git); pass `--all` to scan the entire repository. Passing text output is exactly `OK`, while failures print one line per issue with a fix hint. The checker honors `.gitignore`, skips common vendored directories, treats a missing `.file-sizes.json` as empty legacy caps, and exits with code `1` when any error remains.
+By default, `check` scans only git-changed and untracked files (falling back to a full scan outside Git); pass `--all` to scan the entire repository. The checker honors `.gitignore`, skips common vendored directories, treats a missing `.file-sizes.json` as empty legacy caps, and exits with code `1` when any error remains.
+
+### Diagnostic Contract
+
+Text output uses one terse line per finding:
+
+```text
+<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>
+```
+
+- `FAIL` lines fail the check (`1`); `WARN` lines are non-blocking and still exit `0`.
+- Rule IDs include `file_lines`, `fn_lines`, `md_lines`, `md_in_src`, `spec_mirror`, `ratchet`, `parse_error`, `claude_pointer`, `handoff`, and `preset`.
+- A clean pass with zero `[ASSUMPTION]` markers prints exactly `OK` to stdout with empty stderr; findings print to stderr.
+- Only supported source files are scanned; `spec/`, `docs/`, `tests/`, Markdown, `.agents/`, `.agents.exm/`, `agent-guard.toml`, and `.file-sizes.json` are ignored.
+- Incremental scans count added diff lines plus untracked source files; `--all` scans repository-wide source files.
+- When observations are positive, one trailing stderr line is appended without changing the exit code:
+  `INFO assumptions <N> → list and confirm each [ASSUMPTION] in your final report`.
+- `--json` keeps `{ "passed", "errors", "warnings", "messages" }` unchanged for machine consumers.
 
 ## Scaffolded Layout
 
@@ -126,7 +143,7 @@ Writes governance files, hooks, app directories, a skill, and the initial baseli
 
 ### `agent-guard check [--all] [--sync] [--json]`
 
-Runs the size ratchet and every architecture policy check. By default it scans only git-changed and untracked files; `--all` scans the whole repository. Passing text output is exactly `OK`; failures print one line per issue with a fix hint and exit `1`. `--sync` pulls newer presets first; explicit sync failures fail the check, while automatic sync failures warn and continue offline. `--json` emits `passed`, `errors`, `warnings`, and `messages`.
+Runs the size ratchet and every architecture policy check. By default it scans only git-changed and untracked files; `--all` scans the whole repository. Passing text output is exactly `OK` with zero assumptions; findings print `FAIL`/`WARN` lines matching `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`, and assumptions append one `INFO assumptions <N> → ...` line. `--sync` pulls newer presets first; explicit sync failures fail the check, while automatic sync failures warn and continue offline. `--json` emits unchanged `passed`, `errors`, `warnings`, and `messages`.
 
 ### `agent-guard count <paths> [--json]` / `countline`
 

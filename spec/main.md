@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `countline`), `baseline`, and `update` (check is the default), and merges preset-sync, size-ratchet, and architecture-policy findings into text or JSON reports.
+Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `countline`), `baseline`, and `update` (check is the default), and merges preset-sync, size-ratchet, and architecture-policy findings into terse text or structured JSON reports.
 
 ## CLI Types
 
@@ -51,14 +51,14 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
 ### `run_check(sync, json, all) -> ExitCode`
 
 - **Input Format**: Current directory, `agent-guard.toml`, `.file-sizes.json`, and the `--sync`, `--json`, and `--all` flags.
-- **Output Format**: Exit code with a terse or JSON report containing structured findings.
+- **Output Format**: Exit code with terse diagnostics (`FAIL`/`WARN`, optional `INFO` observation) or unchanged structured JSON.
 - **Brief Process**:
   - Load the TOML configuration, or defaults when absent.
   - Unless `--all` is set, resolve changed/untracked paths; outside Git, fall back to full scope.
   - Run preset sync first when `--sync` is set or `auto_update_on_check` is true.
   - Run the size ratchet and every policy check with the resolved changed-file scope.
-  - Delegate output and exit status to `finish_check`.
-- **Helper Functions**: `changed_files`, `sync_presets`, `check_ratchet`, `run_policy_checks`, `finish_check`, `fail`.
+  - In text mode only, count `[ASSUMPTION]` observations in eligible source files (incremental added diff lines plus untracked files, or workspace-wide with `--all`), then delegate output and exit status to `finish_check`.
+- **Helper Functions**: `changed_files`, `assumption_count`, `sync_presets`, `check_ratchet`, `run_policy_checks`, `finish_check`, `fail`.
 
 ### `sync_presets(root, config, explicit, messages, errors, warnings)`
 
@@ -73,20 +73,31 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
 ### `preset_finding(message) -> Finding` and `preset_offline_warning(message) -> Finding`
 
 - **Input Format**: One `[PRESET]` diagnostic string.
-- **Output Format**: Structured preset finding, optionally prefixed as an offline warning.
+- **Output Format**: Structured preset finding with `preset 0/1` text metadata, optionally prefixed as an offline warning.
 - **Brief Process**:
   - Strip a leading `[PRESET] ` marker.
-  - Build a `PRESET` finding with no path.
-  - Wrap automatic-sync failures with `sync failed; continuing offline:`.
-- **Helper Functions**: `Finding::new`.
+  - Derive the displayed preset path from the message prefix, or use `agent-guard.toml`.
+  - Build a `PRESET` finding with no JSON path and attach the terse diagnostic.
+  - Wrap automatic-sync failures with `sync failed; continuing offline:` while preserving rule, path, and diagnostic.
+- **Helper Functions**: `Finding::new`, `Finding::with_diagnostic`, `preset_path`, `Diagnostic::new`.
 
-### `finish_check(json, messages, errors, warnings) -> ExitCode`
+### `preset_path(message) -> String`
 
-- **Input Format**: JSON flag, sync messages, errors, and warnings.
-- **Output Format**: JSON document or human-readable report plus the exit code.
+- **Input Format**: Preset diagnostic message text.
+- **Output Format**: Leading relative preset path, or `agent-guard.toml` when unavailable.
 - **Brief Process**:
-  - In JSON mode, call `print_check_json` without printing extra stdout.
-  - Otherwise print sync messages and delegate to `print_report`.
+  - Split before the first `: ` separator.
+  - Reject empty or whitespace-containing prefixes.
+  - Fall back to the canonical TOML config filename.
+- **Helper Functions**: None.
+
+### `finish_check(json, messages, errors, warnings, assumptions) -> ExitCode`
+
+- **Input Format**: JSON flag, sync messages, errors, warnings, and observed assumption count.
+- **Output Format**: Unchanged JSON document or human-readable report plus the exit code.
+- **Brief Process**:
+  - In JSON mode, call `print_check_json` with the unchanged fields and no extra output.
+  - Otherwise print sync messages and delegate to `print_report` with the assumption count.
 - **Helper Functions**: `print_check_json`, `print_report`.
 
 ### `print_check_json(messages, errors, warnings) -> ExitCode`
@@ -113,13 +124,14 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
 ### `check_ratchet(root, agent_config, agent_present, changed, errors)`
 
 - **Input Format**: Workspace root, loaded TOML config, presence flag, optional changed paths, and output list.
-- **Output Format**: Appends structured ratchet findings to `errors`.
+- **Output Format**: Appends structured ratchet findings to `errors` with `FAIL` text diagnostics.
 - **Brief Process**:
   - Load `.file-sizes.json`, or use default empty caps when it is missing.
-  - Report unreadable or invalid `.file-sizes.json` as a `RATCHET` finding.
+  - Report unreadable or invalid `.file-sizes.json` as a `RATCHET` finding carrying `parse_error 0/1` metadata.
   - Override limits with TOML thresholds when TOML exists and scope caps to changed paths.
-  - Scan selected files and append every `Violation::finding`.
-- **Helper Functions**: `Config::load`, `scope_config`, `scan_workspace_filtered`, `evaluate`.
+  - Treat changed paths only as a file filter; scan and measure the entire content of every selected file.
+  - Append every `Violation::finding`, which maps to `file_lines`, `fn_lines`, `md_lines`, `ratchet`, or `stale_cap`.
+- **Helper Functions**: `Config::load`, `scope_config`, `scan_workspace_filtered`, `evaluate`, `Finding::with_diagnostic`.
 
 ### `changed_files(root) -> Option<BTreeSet<String>>`
 
@@ -149,24 +161,27 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
   - Retain function caps whose path prefix before `::` is changed.
 - **Helper Functions**: `function_scope_changed`.
 
-### `print_report(errors, warnings) -> ExitCode`
+### `assumption_count(root, all, changed) -> usize` and `git_raw(root, args) -> Option<String>`
 
-- **Input Format**: Collected error and warning findings.
-- **Output Format**: `0` when no errors exist, otherwise `1`.
+- **Input Format**: Workspace root, `--all` flag, optional changed path set, and Git arguments.
+- **Output Format**: Observation count or raw Git stdout.
 - **Brief Process**:
-  - Print each warning as one terse line to stderr.
+  - Use a workspace source-file scan for `--all` or non-Git full-scan fallback.
+  - In incremental mode, count `[ASSUMPTION]` tags on staged/unstaged added lines from `git diff --unified=0 --no-color HEAD`.
+  - Add untracked source files from `git ls-files --others --exclude-standard`, skipping paths rejected by `is_excluded_from_assumption_scan`.
+  - Return `None` from `git_raw` on command or exit failure.
+- **Helper Functions**: `count_assumptions_in_workspace`, `count_added_assumptions`, `count_assumptions_in_file`, `is_excluded_from_assumption_scan`, `git_lines`.
+
+### `print_report(errors, warnings, assumptions) -> ExitCode`
+
+- **Input Format**: Collected error and warning findings plus observed assumption count.
+- **Output Format**: `0` when no errors exist, otherwise `1`; `OK` on stdout; diagnostics on stderr.
+- **Brief Process**:
+  - Print each warning to stderr as `WARN <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`.
   - Print exactly `OK` to stdout when there are no errors.
-  - Print one terse line per error to stderr when failing.
-- **Helper Functions**: `issue_line`, `issue_hint`.
-
-### `issue_line(finding)` and `issue_hint(rule)`
-
-- **Input Format**: One structured finding or rule label.
-- **Output Format**: `<path>: <reason> — <fix hint>` or `<rule>: ...`.
-- **Brief Process**:
-  - Use the finding path when present, otherwise the rule label.
-  - Choose a short fix hint from stale-cap, policy, scope, and no-minify rules.
-- **Helper Functions**: None.
+  - Print each error to stderr as `FAIL <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>` when failing.
+  - When assumptions are positive, append one trailing stderr line `INFO assumptions <N> → list and confirm each [ASSUMPTION] in your final report` without changing the exit code; zero observations emit no INFO line and leave passing stderr empty.
+- **Helper Functions**: `format_finding`, `assumption_line`.
 
 ### `run_baseline() -> ExitCode`
 

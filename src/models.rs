@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::diagnostics::Diagnostic;
+
 pub const CONFIG_FILE: &str = ".file-sizes.json";
 pub const AGENT_CONFIG_FILE: &str = "agent-guard.toml";
 pub const CLAUDE_FILE: &str = "CLAUDE.md";
@@ -256,6 +258,8 @@ pub struct Finding {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     pub message: String,
+    #[serde(skip)]
+    pub diagnostic: Option<Diagnostic>,
 }
 
 impl Finding {
@@ -269,9 +273,15 @@ impl Finding {
             rule: rule.into(),
             path,
             message: message.into(),
+            diagnostic: None,
         }
     }
 
+    /// Attach the terse text-contract fields while keeping JSON unchanged.
+    pub fn with_diagnostic(mut self, diagnostic: Diagnostic) -> Self {
+        self.diagnostic = Some(diagnostic);
+        self
+    }
 }
 
 /// One actionable ratchet failure.
@@ -357,5 +367,80 @@ impl Violation {
             Some(self.key.clone()),
             self.detail(),
         )
+        .with_diagnostic(self.diagnostic())
     }
+
+    /// Build the terse text diagnostic for this violation.
+    pub fn diagnostic(&self) -> Diagnostic {
+        let (path, line) = match self.scope {
+            Scope::Function => function_location(&self.key),
+            _ => (self.key.clone(), 1),
+        };
+        let line = match self.kind {
+            ViolationKind::New => line,
+            ViolationKind::Grew | ViolationKind::Stale => 1,
+        };
+        let actual = self.current.unwrap_or_default();
+        match self.kind {
+            ViolationKind::New => match self.scope {
+                Scope::File => Diagnostic::new(
+                    path,
+                    line,
+                    "file_lines",
+                    actual,
+                    self.limit,
+                    "split into focused modules; do not minify",
+                ),
+                Scope::Function => Diagnostic::new(
+                    path,
+                    line,
+                    "fn_lines",
+                    actual,
+                    self.limit,
+                    "extract helper functions; do not collapse lines",
+                ),
+                Scope::Markdown => Diagnostic::new(
+                    path,
+                    line,
+                    "md_lines",
+                    actual,
+                    self.limit,
+                    "trim prose or split contract details",
+                ),
+            },
+            ViolationKind::Grew => {
+                let cap = self.cap.unwrap_or_default();
+                Diagnostic::new(
+                    path,
+                    line,
+                    "ratchet",
+                    actual,
+                    cap,
+                    format!("file exceeds .file-sizes.json cap ({cap}); shrink or revert"),
+                )
+            }
+            ViolationKind::Stale => {
+                let cap = self.cap.unwrap_or_default();
+                Diagnostic::new(
+                    path,
+                    line,
+                    "stale_cap",
+                    actual,
+                    cap,
+                    "remove the stale entry from .file-sizes.json",
+                )
+            }
+        }
+    }
+}
+
+fn function_location(key: &str) -> (String, usize) {
+    let Some((path, rest)) = key.rsplit_once("::") else {
+        return (key.to_string(), 1);
+    };
+    let line = rest
+        .rsplit_once('@')
+        .and_then(|(_, line)| line.parse::<usize>().ok())
+        .unwrap_or(1);
+    (path.to_string(), line)
 }

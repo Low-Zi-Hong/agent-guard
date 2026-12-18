@@ -177,8 +177,11 @@ fn check_rejects_a_wrong_claude_pointer() {
     repo.write("CLAUDE.md", "Read the docs.\n");
     let output = repo.run(&["check"]);
     assert_fails(&output);
-    assert_contains(&stderr(&output), "CLAUDE.md:");
-    assert_contains(&stderr(&output), "write the exact one-line pointer");
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        "FAIL CLAUDE.md:1 claude_pointer 0/1 → write the exact one-line pointer to CLAUDE.md\n"
+    );
 }
 
 #[test]
@@ -187,8 +190,11 @@ fn check_rejects_markdown_inside_source() {
     repo.write("src/notes.md", "# Notes\n");
     let output = repo.run(&["check"]);
     assert_fails(&output);
-    assert_contains(&stderr(&output), "src/notes.md:");
-    assert_contains(&stderr(&output), "move Markdown files out of the source directory");
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        "FAIL src/notes.md:1 md_in_src 1/0 → move markdown out of source directory\n"
+    );
 }
 
 #[test]
@@ -198,8 +204,10 @@ fn check_warns_about_a_missing_spec_mirror() {
     let output = repo.run(&["check"]);
     assert_passes(&output);
     assert_eq!(stdout(&output).trim(), "OK");
-    assert_contains(&stderr(&output), "warning:");
-    assert_contains(&stderr(&output), "src/lib.rs: missing mirrored spec");
+    assert_eq!(
+        stderr(&output),
+        "WARN src/lib.rs:1 spec_mirror 0/1 → create spec/lib.md with In/Out/Flow contract\n"
+    );
 }
 
 #[test]
@@ -209,7 +217,11 @@ fn check_fails_about_a_missing_spec_mirror_in_error_mode() {
     repo.remove("spec/lib.md");
     let output = repo.run(&["check"]);
     assert_fails(&output);
-    assert_contains(&stderr(&output), "src/lib.rs: missing mirrored spec");
+    assert_eq!(stdout(&output), "");
+    assert_eq!(
+        stderr(&output),
+        "FAIL src/lib.rs:1 spec_mirror 0/1 → create spec/lib.md with In/Out/Flow contract\n"
+    );
 }
 
 #[test]
@@ -372,6 +384,7 @@ fn check_json_reports_passed_and_findings() {
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0]["rule"], "CLAUDE");
     assert_eq!(errors[0]["path"], "CLAUDE.md");
+    assert!(errors[0].get("diagnostic").is_none());
 }
 
 #[test]
@@ -386,6 +399,8 @@ fn check_json_reports_warnings_without_failing() {
     let warnings = value["warnings"].as_array().expect("warnings");
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0]["rule"], "SPEC");
+    assert_eq!(warnings[0]["path"], "src/lib.rs");
+    assert!(warnings[0].get("diagnostic").is_none());
 }
 
 #[test]

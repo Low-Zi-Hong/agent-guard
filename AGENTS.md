@@ -34,6 +34,7 @@ Never scan or read the entire `spec/` directory upfront. Load mirrored specs str
 | `src/scanner.rs` | Ignore-aware workspace walker and line/function counters (`spec/scanner.md`) |
 | `src/checks.rs` | Pointer, pure-source, and spec-mirror policy checks (`spec/checks.md`) |
 | `src/ratchet.rs` | Baseline construction and shrink-only violation evaluation (`spec/ratchet.md`) |
+| `src/diagnostics.rs` | Terse diagnostic formatter and `[ASSUMPTION]` observation counter (`spec/diagnostics.md`) |
 | `spec/` | 1:1 mirrored specs for `src/`; load on demand only |
 | `tests/` | End-to-end CLI tests (excluded from spec mirrors) |
 | `agent-guard.toml` | Thresholds, policy flags, presets, and app routing |
@@ -50,7 +51,7 @@ Never scan or read the entire `spec/` directory upfront. Load mirrored specs str
 
 ## Project Overview
 
-`agent-guard` is a Rust CLI that scaffolds and enforces the standardized repository architecture. `init` writes governance files, app directories, hooks, a skill, and a baseline. `count` measures file and function budgets with text or JSON output. `check` runs the size ratchet plus the `CLAUDE.md` pointer, pure-source, and opt-in spec-mirror/handoff checks; it scans changed/untracked files by default, prints terse `OK` or one line per issue, and supports `--all` and `--json`. `update` pulls newer managed preset Markdown files from GitHub.
+`agent-guard` is a Rust CLI that scaffolds and enforces the standardized repository architecture. `init` writes governance files, app directories, hooks, a skill, and a baseline. `count` measures file and function budgets with text or JSON output. `check` runs the size ratchet plus the `CLAUDE.md` pointer, pure-source, and opt-in spec-mirror/handoff checks; it scans changed/untracked files by default, prints terse `OK` or `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>` lines plus an optional `INFO assumptions` line, and supports `--all` and `--json`. `update` pulls newer managed preset Markdown files from GitHub.
 
 ## Commands
 
