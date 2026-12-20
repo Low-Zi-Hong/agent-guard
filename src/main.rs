@@ -182,6 +182,7 @@ fn run_check(sync: bool, json: bool, all: bool, base: Option<String>, verbose: b
         &mut errors,
         &mut warnings,
     );
+    infos.extend(presets::drift_infos(&root));
     let unsupported = check_ratchet(
         &root,
         &agent_config,
@@ -192,7 +193,7 @@ fn run_check(sync: bool, json: bool, all: bool, base: Option<String>, verbose: b
         &mut warnings,
         &mut infos,
     );
-    tamper::check_cap_raises(&root, reference, &agent_config, agent_present, &mut errors);
+    tamper::check_cap_raises(&root, reference, &agent_config, agent_present, &mut errors, &mut infos);
     let report = run_policy_checks(&root, &agent_config, changed.as_ref());
     warnings.extend(report.warnings.iter().map(PolicyViolation::finding));
     errors.extend(report.errors.iter().map(PolicyViolation::finding));

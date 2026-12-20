@@ -1,4 +1,4 @@
-<!-- agent-guard-preset: init.md@0.1.4 -->
+<!-- agent-guard-preset: init.md@0.1.5 -->
 
 # Project Initialization Blueprint
 

@@ -120,7 +120,12 @@ fn stderr(output: &Output) -> String {
 fn base_repo(toml: &str) -> TestRepo {
     let repo = TestRepo::new();
     repo.write("CLAUDE.md", &format!("{POINTER}\n"));
-    repo.write("agent-guard.toml", toml);
+    let toml = if toml.contains("forbidden_paths_mode") {
+        toml.to_string()
+    } else {
+        format!("forbidden_paths_mode = \"off\"\n{toml}")
+    };
+    repo.write("agent-guard.toml", &toml);
     repo.write(".file-sizes.json", LIMITS_JSON);
     repo
 }
@@ -226,7 +231,10 @@ fn line_length_mode_warn_reports_warning_and_off_skips_check() {
         )
     );
 
-    repo.write("agent-guard.toml", "max_line_length = 60\nline_length_mode = \"off\"\n");
+    repo.write(
+        "agent-guard.toml",
+        "forbidden_paths_mode = \"off\"\nmax_line_length = 60\nline_length_mode = \"off\"\n",
+    );
     let off = repo.run(&["check", "--all"]);
     assert_eq!(off.status.code(), Some(0), "stderr:\n{}", stderr(&off));
     assert_eq!(stdout(&off), "OK\n");

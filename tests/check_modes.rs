@@ -118,6 +118,7 @@ fn stderr(output: &Output) -> String {
 fn base_repo() -> TestRepo {
     let repo = TestRepo::new();
     repo.write("CLAUDE.md", &format!("{POINTER}\n"));
+    repo.write("agent-guard.toml", "forbidden_paths_mode = \"off\"\n");
     repo.write(".file-sizes.json", LIMITS_JSON);
     repo
 }
@@ -149,6 +150,7 @@ fn edited_700_line_source(first_line: &str) -> String {
 fn missing_baseline_reports_oversized_file_with_fix_hint() {
     let repo = TestRepo::new();
     repo.write("CLAUDE.md", &format!("{POINTER}\n"));
+    repo.write("agent-guard.toml", "forbidden_paths_mode = \"off\"\n");
     repo.write("src/app.js", &"value += 1;\n".repeat(723));
     let output = repo.run(&["check"]);
     assert_eq!(output.status.code(), Some(1));
@@ -186,7 +188,7 @@ fn spec_mirror_and_handoff_checks_are_opt_in() {
 
     repo.write(
         "agent-guard.toml",
-        "spec_mirror_mode = \"warn\"\nenforce_handoff = true\n",
+        "forbidden_paths_mode = \"off\"\nspec_mirror_mode = \"warn\"\nenforce_handoff = true\n",
     );
     let output = repo.run(&["check", "--all"]);
     assert_eq!(output.status.code(), Some(1));
@@ -196,7 +198,10 @@ fn spec_mirror_and_handoff_checks_are_opt_in() {
          FAIL .agents/handoff.md:1 handoff 0/1 → create .agents/handoff.md or set enforce_handoff = false\n"
     );
 
-    repo.write("agent-guard.toml", "handoff = true\n");
+    repo.write(
+        "agent-guard.toml",
+        "forbidden_paths_mode = \"off\"\nhandoff = true\n",
+    );
     let output = repo.run(&["check", "--all"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
@@ -313,6 +318,7 @@ fn markdown_over_limit_uses_md_lines_contract() {
 fn ratchet_regression_uses_ratchet_contract() {
     let repo = TestRepo::new();
     repo.write("CLAUDE.md", &format!("{POINTER}\n"));
+    repo.write("agent-guard.toml", "forbidden_paths_mode = \"off\"\n");
     repo.write(
         ".file-sizes.json",
         r#"{
@@ -336,6 +342,7 @@ fn ratchet_regression_uses_ratchet_contract() {
 fn function_ratchet_regression_appends_assumptions_after_failure() {
     let repo = TestRepo::new();
     repo.write("CLAUDE.md", &format!("{POINTER}\n"));
+    repo.write("agent-guard.toml", "forbidden_paths_mode = \"off\"\n");
     repo.write(
         ".file-sizes.json",
         r#"{
@@ -386,7 +393,7 @@ fn full_scan_reports_assumptions_and_excludes_governance_files() {
     );
     repo.write(".agents/rules.md", "[ASSUMPTION] excluded\n");
     repo.write(".agents.exm/rules.md", "[ASSUMPTION] excluded\n");
-    repo.write("agent-guard.toml", "# [ASSUMPTION] excluded\n");
+    repo.write("agent-guard.toml", "forbidden_paths_mode = \"off\"\n# [ASSUMPTION] excluded\n");
     let output = repo.run(&["check", "--all"]);
     assert!(output.status.success(), "stderr:\n{}", stderr(&output));
     assert_eq!(stdout(&output), "OK\n");
@@ -414,7 +421,7 @@ fn assumption_scan_ignores_non_source_and_excluded_paths() {
     repo.write("src/notes.txt", "[ASSUMPTION] unsupported extension\n");
     repo.write(".agents/ignored.js", "// [ASSUMPTION] agents\n");
     repo.write(".agents.exm/ignored.rs", "// [ASSUMPTION] agents exm\n");
-    repo.write("agent-guard.toml", "# [ASSUMPTION] config\n");
+    repo.write("agent-guard.toml", "forbidden_paths_mode = \"off\"\n# [ASSUMPTION] config\n");
     repo.write(
         ".file-sizes.json",
         r#"{
@@ -452,7 +459,7 @@ fn incremental_observations_count_only_added_and_untracked_lines() {
     repo.write("notes.md", "<!-- [ASSUMPTION] excluded markdown -->\n");
     repo.write(".agents/extra.md", "[ASSUMPTION] excluded\n");
     repo.write(".agents.exm/extra.md", "[ASSUMPTION] excluded\n");
-    repo.write("agent-guard.toml", "# [ASSUMPTION] excluded\n");
+    repo.write("agent-guard.toml", "forbidden_paths_mode = \"off\"\n# [ASSUMPTION] excluded\n");
 
     let incremental = repo.run(&["check"]);
     assert!(incremental.status.success(), "stderr:\n{}", stderr(&incremental));

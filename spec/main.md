@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `countline`), `baseline`, and `update` (check is the default), and merges preset-sync, size-ratchet, line-length, cap/limit tamper, and architecture-policy findings into terse text or structured JSON reports.
+Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `countline`), `baseline`, and `update` (check is the default), and merges preset-sync, size-ratchet, line-length, cap/limit/policy tamper, and architecture-policy findings plus INFO lines into terse text or structured JSON reports.
 
 ## CLI Types
 
@@ -57,10 +57,10 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
   - Validate `--base` resolves in Git, failing with `cannot resolve --base ref` when it does not.
   - Unless `--all` is set, resolve changed/untracked paths relative to `--base` (default `HEAD`); outside Git, fall back to full scope.
   - Run preset sync first when `--sync` is set or `auto_update_on_check` is true.
-  - Run the size ratchet, line-length report, tamper comparison against the baseline ref/`HEAD`, and every policy check with the resolved scope; merge their errors, warnings, and INFO lines.
-  - Collect policy INFO lines and, in text mode only, count `[ASSUMPTION]` observations (incremental added diff lines plus untracked files, or workspace-wide with `--all`).
+  - Run the size ratchet, line-length report, cap/limit/config-loosening tamper comparison against the baseline ref/`HEAD` (with CI-aware allow-raise and INFO lines), built-in preset drift INFO scan, and every policy check with the resolved scope; merge their errors, warnings, and INFO lines.
+  - Collect policy and tamper INFO lines (including `INFO ALLOW_RAISE ignored in CI` and `INFO preset ... is behind ...`) and, in text mode only, count `[ASSUMPTION]` observations (incremental added diff lines plus untracked files, or workspace-wide with `--all`).
   - Pass errors, warnings, assumptions, the empty-incremental flag, unsupported-file counts, INFO lines, and `all || verbose` as the skip-summary flag to `finish_check`.
-- **Helper Functions**: `git_ref_exists`, `changed_files`, `assumption_count`, `sync_presets`, `check_ratchet`, `tamper::check_cap_raises`, `run_policy_checks`, `finish_check`, `fail_with_config`, `fail`.
+- **Helper Functions**: `git_ref_exists`, `changed_files`, `assumption_count`, `sync_presets`, `presets::drift_infos`, `check_ratchet`, `tamper::check_cap_raises`, `run_policy_checks`, `finish_check`, `fail_with_config`, `fail`.
 
 ### `sync_presets(root, config, explicit, messages, errors, warnings)`
 
@@ -193,7 +193,7 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
   - Prefer TOML limits, then existing JSON limits, then defaults.
   - Scan, keep only over-limit entries via `baseline_from_scan`, and save.
   - Unless `--allow-raise` is set, refuse with `raise_refusal` when any existing cap would grow relative to disk or `HEAD`.
-  - Also refuse with `tamper::baseline_new_file_refusal` when a new cap would target a file absent from `HEAD`; lowered caps and new caps for `HEAD` files pass.
+  - Also refuse with `tamper::baseline_new_file_refusal` when a new cap targets a file absent from `HEAD` or exceeds the file's `HEAD` line count; lowered caps and new caps within `HEAD` counts pass.
 - **Helper Functions**: `AgentGuardConfig::load_or_default`, `Config::load`, `scan_workspace`, `baseline_from_scan`, `raise_refusal`, `tamper::baseline_head_raise_refusal`, `tamper::baseline_new_file_refusal`, `Config::save`.
 
 ### `fail(message) -> ExitCode`

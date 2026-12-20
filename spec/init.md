@@ -24,11 +24,12 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
 - **Output Format**: `Ok(())` after scaffolding, or a readable error string.
 - **Brief Process**:
   - Resolve the project name and app layouts.
+  - Load existing `agent-guard.toml` or defaults so optional AGENTS/handoff sections follow current policy.
   - Scaffold governance files and app directories, then append default forbidden paths to `.gitignore` without duplicates.
-  - Refresh the `agents-exm.zip` cache and unpack it into `.agents/`.
+  - Refresh the `agents-exm.zip` cache and unpack it into `.agents/`, falling back to the embedded `init.md`.
   - Configure Git hooks, initialize `.file-sizes.json`, and print every log line.
   - After success, launch a detected agent CLI or print the `.agents/init.md` prompt.
-- **Helper Functions**: `project_name`, `build_apps`, `scaffold_governance`, `scaffold_apps`, `agent_exm::prepare`, `configure_git_hooks`, `initialize_baseline`, `finish_agent_handoff`.
+- **Helper Functions**: `project_name`, `build_apps`, `AgentGuardConfig::load_or_default`, `scaffold_governance`, `scaffold_apps`, `agent_exm::prepare`, `configure_git_hooks`, `initialize_baseline`, `finish_agent_handoff`.
 
 ### `finish_agent_handoff(root, init_md_ready, run) -> Result<(), String>`
 
@@ -88,17 +89,17 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
   - Reject forward and backward path separators.
 - **Helper Functions**: None.
 
-### `scaffold_governance(root, project, apps, force, log)`
+### `scaffold_governance(root, project, apps, agent_config, force, log)`
 
-- **Input Format**: Workspace root, project name, app list, force flag, and log buffer.
+- **Input Format**: Workspace root, project name, app list, loaded `AgentGuardConfig`, force flag, and log buffer.
 - **Output Format**: Writes or skips root governance files.
 - **Brief Process**:
-  - Write `README.md`, `AGENTS.md`, `CLAUDE.md`, and `agent-guard.toml`.
-  - Write `.agents/rules.md`, `.agents/handoff.md`, and both `.gitkeep` files.
-  - Create `.agents/skills/agent-guard/SKILL.md` when missing, regardless of `--force`.
+  - Write `README.md`, config-aware `AGENTS.md`, `CLAUDE.md`, and `agent-guard.toml`.
+  - Write embedded `.agents/rules.md`; write `.agents/handoff.md` only when `enforce_handoff = true`.
+  - Write both `.gitkeep` files and create `.agents/skills/agent-guard/SKILL.md` when missing, regardless of `--force`.
   - Write the pinned `.github/workflows/agent-guard.yml` workflow.
   - Write `.githooks/pre-commit` and mark it executable.
-- **Helper Functions**: `write`, `mark_executable`, template builders.
+- **Helper Functions**: `write`, `mark_executable`, `agents_template`, template builders.
 
 ### `scaffold_apps(root, apps, force, log)`
 

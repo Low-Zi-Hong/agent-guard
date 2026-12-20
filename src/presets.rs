@@ -7,6 +7,10 @@ use crate::models::{PresetFileConfig, PresetsConfig};
 pub const PRESET_HEADER_PREFIX: &str = "<!-- agent-guard-preset:";
 pub const PRESET_HEADER_SUFFIX: &str = "-->";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+const BUILTIN_PRESETS: [(&str, &str); 2] = [
+    (".agents/rules.md", crate::templates::RULES_TEMPLATE),
+    (".agents/init.md", crate::templates::INIT_TEMPLATE),
+];
 
 /// Semantic version stored in a managed preset header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -131,6 +135,27 @@ pub fn sync(root: &Path, presets: &PresetsConfig, dry_run: bool) -> PresetReport
         sync_file(root, presets, file, &agent, dry_run, &mut report);
     }
     report
+}
+
+/// Report local built-in preset files whose header version is behind the embedded copy.
+pub fn drift_infos(root: &Path) -> Vec<String> {
+    let mut infos = Vec::new();
+    for (relative, builtin) in BUILTIN_PRESETS {
+        let Ok(local) = fs::read_to_string(root.join(relative)) else {
+            continue;
+        };
+        let (Ok(local), Ok(builtin)) = (PresetHeader::parse(&local), PresetHeader::parse(builtin))
+        else {
+            continue;
+        };
+        if local.name == builtin.name && local.version < builtin.version {
+            infos.push(format!(
+                "INFO preset {}@{} is behind {}; run agent-guard update",
+                local.name, local.version, builtin.version
+            ));
+        }
+    }
+    infos
 }
 
 fn sync_file(

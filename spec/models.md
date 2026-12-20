@@ -58,8 +58,8 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 - **Input Format**: Lowercase TOML string: `off`, `warn`, or `error`.
 - **Output Format**: Enforcement level for Git-tracked forbidden paths.
 - **Brief Process**:
-  - `Off` skips the check and is the code default.
-  - `Warn` records warnings without failing.
+  - `Warn` records warnings without failing and is the serde/struct default.
+  - `Off` skips the check.
   - `Error` records failures; `init` writes `"error"` by default.
 - **Helper Functions**: None.
 
@@ -88,7 +88,7 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
   - Default `line_length_ignore` to an empty list and accept alias keys such as `line_length_ignore_patterns` and `max_line_length_ignore`.
   - Default `line_length_mode` to `error` and accept `off`/`warn`/`error` values.
   - Default pointer and pure-source checks to enabled, `pointer_files` to `["CLAUDE.md"]`, and keep `enforce_claude_pointer` as the compatibility switch.
-  - Default `forbidden_paths_mode` to `off` with empty `forbidden_paths_extra` and `forbidden_paths_allow`.
+  - Default `forbidden_paths_mode` to `warn` with empty `forbidden_paths_extra` and `forbidden_paths_allow`.
   - Default spec mode to `off` and handoff to `false`; accept `handoff` and `handoff_check` aliases.
   - Default presets to `PresetsConfig::default()` and treat an empty app list as the root app.
 - **Helper Functions**: `load`, `load_or_default`, `limits`, `effective_pointer_files`, `effective_apps`.

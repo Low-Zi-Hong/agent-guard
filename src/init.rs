@@ -30,10 +30,12 @@ pub fn run(options: &InitOptions) -> Result<(), String> {
         .map_err(|error| format!("cannot determine current directory: {error}"))?;
     let project = project_name(&root);
     let apps = build_apps(&root, &options.apps, &project)?;
+    let (agent_config, _) =
+        AgentGuardConfig::load_or_default(&root.join(AGENT_CONFIG_FILE))?;
     let mut log = Vec::new();
     let mut init_md_ready = false;
     let result = (|| -> Result<(), String> {
-        scaffold_governance(&root, &project, &apps, options.force, &mut log)?;
+        scaffold_governance(&root, &project, &apps, &agent_config, options.force, &mut log)?;
         scaffold_apps(&root, &apps, options.force, &mut log)?;
         append_gitignore(&root, &mut log)?;
         init_md_ready = agent_exm::prepare(&root, options.force, &mut log)?;
@@ -123,6 +125,7 @@ fn scaffold_governance(
     root: &Path,
     project: &str,
     apps: &[AppConfig],
+    agent_config: &AgentGuardConfig,
     force: bool,
     log: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -133,7 +136,13 @@ fn scaffold_governance(
         force,
         log,
     )?;
-    write(root, "AGENTS.md", &agents_template(project, apps), force, log)?;
+    write(
+        root,
+        "AGENTS.md",
+        &agents_template(project, apps, agent_config),
+        force,
+        log,
+    )?;
     write(
         root,
         "CLAUDE.md",
@@ -149,7 +158,9 @@ fn scaffold_governance(
         log,
     )?;
     write(root, ".agents/rules.md", RULES_TEMPLATE, force, log)?;
-    write(root, ".agents/handoff.md", HANDOFF_TEMPLATE, force, log)?;
+    if agent_config.enforce_handoff {
+        write(root, ".agents/handoff.md", HANDOFF_TEMPLATE, force, log)?;
+    }
     write(root, ".agents/skills/.gitkeep", "", force, log)?;
     write(
         root,

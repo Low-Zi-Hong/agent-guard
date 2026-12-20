@@ -103,7 +103,7 @@ fn repo_with_config(toml: &str) -> TestRepo {
 #[test]
 fn missing_app_root_is_silent_when_spec_mode_is_off() {
     let repo = repo_with_config(
-        "spec_mirror_mode = \"off\"\n\n[[apps]]\nname = \"api\"\nroot = \"api\"\n\
+        "spec_mirror_mode = \"off\"\nforbidden_paths_mode = \"off\"\n\n[[apps]]\nname = \"api\"\nroot = \"api\"\n\
          src_dir = \"src\"\nspec_dir = \"spec\"\n",
     );
     let output = repo.run(&["check", "--all"]);
@@ -115,7 +115,7 @@ fn missing_app_root_is_silent_when_spec_mode_is_off() {
 #[test]
 fn missing_app_root_warns_when_spec_mode_is_error() {
     let repo = repo_with_config(
-        "spec_mirror_mode = \"error\"\n\n[[apps]]\nname = \"api\"\nroot = \"api\"\n\
+        "spec_mirror_mode = \"error\"\nforbidden_paths_mode = \"off\"\n\n[[apps]]\nname = \"api\"\nroot = \"api\"\n\
          src_dir = \"src\"\nspec_dir = \"spec\"\n",
     );
     let output = repo.run(&["check", "--all"]);
@@ -128,7 +128,7 @@ fn missing_app_root_warns_when_spec_mode_is_error() {
 #[test]
 fn missing_src_dir_under_existing_root_warns_in_warn_mode() {
     let repo = repo_with_config(
-        "spec_mirror_mode = \"warn\"\n\n[[apps]]\nname = \"api\"\nroot = \"api\"\n\
+        "spec_mirror_mode = \"warn\"\nforbidden_paths_mode = \"off\"\n\n[[apps]]\nname = \"api\"\nroot = \"api\"\n\
          src_dir = \"app\"\nspec_dir = \"spec\"\n",
     );
     fs::create_dir_all(repo.path("api")).expect("cannot create app root");
@@ -141,7 +141,7 @@ fn missing_src_dir_under_existing_root_warns_in_warn_mode() {
 
 #[test]
 fn missing_default_src_dir_warns_without_configuring_apps() {
-    let repo = repo_with_config("spec_mirror_mode = \"error\"\n");
+    let repo = repo_with_config("forbidden_paths_mode = \"off\"\nspec_mirror_mode = \"error\"\n");
     let output = repo.run(&["check", "--all"]);
     assert_eq!(output.status.code(), Some(0), "stderr:\n{}", stderr(&output));
     assert_eq!(stdout(&output), "OK\n");

@@ -2,6 +2,57 @@
 
 Keep the three most recent entries. Prepend new entries at the top.
 
+## [2026-12-20 12:30] v0.1.5 Part F known limitations and version bump - Verified
+
+**Changed Files**:
+- `README.md`: added Known Limitations covering unmeasured anonymous/closure functions, hardcoded skipped directories, and JSON/text rule-name differences.
+- `Cargo.toml`, `Cargo.lock`: bumped package version to `0.1.5`.
+- `.agents.exm/rules.md`, `.agents.exm/init.md`, `.agents/rules.md`: updated preset headers to `0.1.5`.
+- `src/agent_exm.rs`: updated embedded release-parse test fixture tag to `v0.1.5`.
+
+**Decisions**:
+- Preset headers and embedded template versions advance with the package version; historical `tests/v014.rs` remains labeled v0.1.4.
+- Known Limitations documents current scanner and JSON behavior without changing production logic.
+
+**Guard Status**:
+- `cargo check --all-targets`: passed.
+- `cargo test`: 139 passed, 0 failed (22 unit, 19 check_modes, 25 cli, 12 hardening, 9 init_agent_exm, 1 self_check, 22 v014, 10 v015_part_a, 7 v015_part_bc, 12 v015_part_de).
+- `cargo run --quiet -- --version`: `agent-guard 0.1.5`.
+- `cargo run --quiet -- check --all`: `OK`.
+
+**Next Step / Traps**:
+- Changes are uncommitted; stage explicit paths only when asked to commit.
+- Keep README Known Limitations aligned if scanner skip rules or JSON rule naming change.
+
+## [2026-12-20 12:00] v0.1.5 Parts D and E tamper hardening and embedded presets - Verified
+
+**Changed Files**:
+- `src/tamper.rs`: added config loosening checks, CI-aware allow-raise, `max_line_length`-to-zero detection, and baseline `HEAD` line-count refusal.
+- `src/models.rs`: `ForbiddenPathsMode` now defaults to `Warn`.
+- `src/templates.rs`: embedded canonical rules/init templates, conditional `AGENTS.md` sections and handoff creation, terse skill, and `fetch-depth: 0` workflow with event-specific check commands.
+- `src/init.rs`: loads existing config before scaffolding to include optional spec/handoff content and writes handoff only when enabled.
+- `src/agent_exm.rs`: falls back to embedded init template when cache/archive is unavailable.
+- `src/presets.rs`, `src/main.rs`: built-in preset drift INFO helper wired into check output.
+- `.agents.exm/rules.md`, `.agents/rules.md`: removed unenforced controller/route lines.
+- `spec/tamper.md`, `spec/models.md`, `spec/templates.md`, `spec/init.md`, `spec/presets.md`, `spec/main.md`, `spec/agent_exm.md`, `README.md`: synced contracts and docs.
+- `tests/v015_part_de.rs` (new) and existing suites: D/E acceptance tests plus fixtures pinned to `forbidden_paths_mode = "off"` and updated embedded/default-template expectations.
+
+**Decisions**:
+- `config_loosened` triggers only on error to warn/off, list additions (`forbidden_paths_allow`/`line_length_ignore`), `pointer_files` removal, or `enforce_claude_pointer` true to false; tightening passes.
+- `AGENT_GUARD_ALLOW_RAISE=1` applies locally only; CI (`CI=true` or `GITHUB_ACTIONS=true`) ignores it and emits `INFO ALLOW_RAISE ignored in CI`.
+- `baseline` refuses new caps above `HEAD` line counts (Markdown total lines, other files non-blank lines) unless `--allow-raise`; absent-file refusal remains first.
+- Embedded `.agents.exm/rules.md` and `.agents.exm/init.md` replace starter templates; archive-provided `init.md` is preserved when present, otherwise embedded fallback is written.
+- `AGENTS.md` omits JIT spec loading when spec mode is off and omits handoff content unless `enforce_handoff = true`; `.agents/handoff.md` is created only when enabled.
+
+**Guard Status**:
+- `cargo check --all-targets`: passed.
+- `cargo test`: 139 passed, 0 failed (22 unit, 19 check_modes, 25 cli, 12 hardening, 9 init_agent_exm, 1 self_check, 22 v014, 10 v015_part_a, 7 v015_part_bc, 12 v015_part_de).
+- `cargo run -- check --all`: `OK`; stderr empty.
+
+**Next Step / Traps**:
+- Changes are uncommitted; stage explicit paths only when asked to commit.
+- Part F and release notes remain deferred; keep embedded template headers aligned with `.agents.exm/` when versioning.
+
 ## [2026-12-19 13:30] v0.1.5 Parts B and C line-length policy and INFO cleanup - Verified
 
 **Changed Files**:
@@ -27,53 +78,6 @@ Keep the three most recent entries. Prepend new entries at the top.
 - Changes are uncommitted; stage explicit paths only when asked to commit.
 - Keep `spec/line_length.md` aligned with prefix/glob matching and unmatched INFO behavior; Parts D-F remain out of scope.
 
-## [2026-12-19 12:00] v0.1.5 Part A app paths, config errors, init defaults - Verified
 
-**Changed Files**:
-- `src/checks.rs`: missing app `root`/`src_dir` warnings, `spec_mirror_mode` gating, and `src_unreadable` for unreadable existing source directories.
-- `src/models.rs`: `CONFIG agent-guard.toml:<line>` parse and unknown-enum diagnostics with line extraction.
-- `src/main.rs`: map config load failures to exit code `2` while keeping policy failures at `1`.
-- `src/diagnostics.rs`: raw-lead diagnostic rendering for config-path warnings.
-- `src/init.rs`: detect Laravel `app/` source directories, keep existing `src/` layouts, and skip source/spec/apps scaffolding when no source directory exists.
-- `spec/models.md`, `spec/main.md`, `spec/checks.md`, `spec/diagnostics.md`, `spec/init.md`: synced mirrored contracts.
-- `tests/v015_part_a.rs` (new), `tests/cli.rs`: Part A acceptance coverage and updated init fixtures.
 
-**Decisions**:
-- Missing app source directories warn as `apps.<name> src_dir '<dir>' not found` only when `spec_mirror_mode != "off"`; `md-in-src` is skipped and the check still exits `0`.
-- Invalid `agent-guard.toml` parse/enum errors emit the `CONFIG` diagnostic on stderr and exit `2`; ordinary policy findings stay at `1`.
-- Default `init` sets `src_dir = "app"` for Laravel (`composer.json` + `artisan`), uses `src/` when present, and writes no `src/`, `spec/`, or `[[apps]]` block when neither exists.
 
-**Guard Status**:
-- `cargo check --all-targets`: passed.
-- `cargo test`: 120 passed, 0 failed (22 unit, 19 check_modes, 25 cli, 12 hardening, 9 init_agent_exm, 1 self_check, 22 v014, 10 v015_part_a).
-- `cargo run -- check --all`: `OK`; stderr reports `INFO skipped 3 unsupported files (.code-workspace ×1, .ps1 ×1, .sh ×1)`.
-
-**Next Step / Traps**:
-- Changes are uncommitted; stage explicit paths when asked to commit.
-- Re-run `cargo test` and `agent-guard check --all` after further edits; keep `spec/checks.md` aligned if unreadable-source rules change.
-
-## [2026-12-18 16:00] v0.1.4 finalized scope items - Verified
-
-**Changed Files**:
-- `src/forbidden.rs` (new): git-tracked forbidden paths (`forbidden_path`), `warn`/`error`/`off` modes, non-git INFO skip, extra/allow patterns, and `.gitignore` appending.
-- `src/tamper.rs` (new): `HEAD` cap/`max_*` tamper protection (`cap_raised`, `cap_added`, `limit_raised`), `AGENT_GUARD_ALLOW_RAISE=1` override, and baseline new-file/HEAD-raise guards.
-- `src/checks.rs`: `pointer_files` enforcement with `enforce_claude_pointer` compatibility, spec orphan/stub cleanliness, policy INFO lines, and forbidden-path wiring.
-- `src/line_length.rs`: supported-source-only scope, `class=`/`className=`/URL exemptions, one finding per file with `(+N more)`, and `split the line; do not minify` hint.
-- `src/models.rs`, `src/diagnostics.rs`, `src/main.rs`, `src/ratchet.rs`, `src/scanner.rs`, `src/init.rs`, `src/templates.rs`: config fields, `Diagnostic::with_more`, zero-file stdout/stderr split, `cap_raised` id, pinned CI workflow generation, and `.gitignore` init hook.
-- `spec/forbidden.md`, `spec/tamper.md` (new) plus affected specs, `README.md`, and `AGENTS.md`.
-- `tests/v014.rs` (new), `tests/hardening.rs`, `tests/check_modes.rs`, `tests/cli.rs`: regressions for items 1-6 and updated contracts.
-
-**Decisions**:
-- `forbidden_paths_mode` defaults to `off` in code for backward compatibility; `init` writes `"error"`. `GEMINI.md` is forbidden unless listed in effective `pointer_files`.
-- Spec cleanliness is active only when `spec_mirror_mode != "off"`; orphan specs follow mode, stubs under 5 non-blank lines always warn.
-- Cap/limit tamper checks skip when `HEAD` cannot be resolved; `AGENT_GUARD_ALLOW_RAISE=1` only bypasses `max_*` raises.
-- Incremental zero-file checks print strictly `OK` on stdout and `INFO 0 files checked; use --all in CI` on stderr; JSON output is unchanged.
-
-**Guard Status**:
-- `cargo check --all-targets`: passed.
-- `cargo test`: 110 passed, 0 failed (22 unit, 19 check_modes, 25 cli, 12 hardening, 9 init_agent_exm, 1 self_check, 22 v014).
-- `cargo run -- check --all`: `OK`; stderr reports `INFO skipped 2 unsupported files (.ps1 ×1, .sh ×1)`.
-
-**Next Step / Traps**:
-- Changes are uncommitted; stage explicit paths when asked to commit.
-- Keep new specs `spec/forbidden.md` and `spec/tamper.md` synchronized with any behavior change.

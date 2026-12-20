@@ -2,13 +2,14 @@
 
 ## Purpose
 
-Parses the hidden `<!-- agent-guard-preset: <name>@<x.y.z> -->` header, compares local and remote preset Markdown versions, fetches remote files from GitHub, and writes newer content unless running in dry-run mode.
+Parses the hidden `<!-- agent-guard-preset: <name>@<x.y.z> -->` header, compares local and remote preset Markdown versions, fetches remote files from GitHub, writes newer content unless running in dry-run mode, and reports local embedded presets behind the built-in copies.
 
 ## Constants
 
 - `PRESET_HEADER_PREFIX`: `<!-- agent-guard-preset:`.
 - `PRESET_HEADER_SUFFIX`: `-->`.
 - `FETCH_TIMEOUT`: `5` seconds for every HTTP request.
+- `BUILTIN_PRESETS`: `.agents/rules.md` paired with `RULES_TEMPLATE` and `.agents/init.md` paired with `INIT_TEMPLATE`.
 
 ## Types
 
@@ -67,6 +68,16 @@ Parses the hidden `<!-- agent-guard-preset: <name>@<x.y.z> -->` header, compares
   - Build one 5-second `ureq` agent for all requests.
   - Compare and apply every configured file with `sync_file`.
 - **Helper Functions**: `build_agent`, `sync_file`.
+
+### `drift_infos(root) -> Vec<String>`
+
+- **Input Format**: Workspace root containing optional `.agents/rules.md` and `.agents/init.md`.
+- **Output Format**: `INFO preset <name>@<local> is behind <builtin>; run agent-guard update` lines for outdated embedded presets.
+- **Brief Process**:
+  - Read each local built-in preset file and its embedded template.
+  - Skip missing local files or either invalid `PresetHeader`.
+  - Emit the INFO line when preset names match and the local version is older than the built-in version.
+- **Helper Functions**: `PresetHeader::parse`.
 
 ### `sync_file(root, presets, file, agent, dry_run, report)`
 - **Input Format**: Workspace root, preset settings, one file mapping, HTTP agent, dry-run flag, and report.

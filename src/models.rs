@@ -100,8 +100,8 @@ pub enum LineLengthMode {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ForbiddenPathsMode {
-    #[default]
     Off,
+    #[default]
     Warn,
     Error,
 }
@@ -228,7 +228,7 @@ impl Default for AgentGuardConfig {
             pointer_files: vec![CLAUDE_FILE.to_string()],
             forbid_md_in_src: true,
             spec_mirror_mode: SpecMirrorMode::Off,
-            forbidden_paths_mode: ForbiddenPathsMode::Off,
+            forbidden_paths_mode: ForbiddenPathsMode::Warn,
             forbidden_paths_extra: Vec::new(),
             forbidden_paths_allow: Vec::new(),
             enforce_handoff: false,
