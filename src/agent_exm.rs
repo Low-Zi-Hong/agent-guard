@@ -79,16 +79,32 @@ impl AgentCli {
 /// Refresh the cached release when needed, extract into `.agents/`, and report
 /// whether `.agents/init.md` is available.
 pub fn prepare(root: &Path, force: bool, log: &mut Vec<String>) -> Result<bool, String> {
-    let ready = || root.join(".agents/init.md").is_file();
     let Some(archive) = ensure_cache(log) else {
-        return finish_prepare(ready(), log);
+        ensure_builtin_init(root, log)?;
+        return finish_prepare(root.join(".agents/init.md").is_file(), log);
     };
     let dest = root.join(".agents");
     if let Err(error) = extract_archive(&archive, root, &dest, force, log) {
         invalidate_cache(&archive);
         return Err(format!("cannot unpack {}: {error}", archive.display()));
     }
-    finish_prepare(ready(), log)
+    ensure_builtin_init(root, log)?;
+    finish_prepare(root.join(".agents/init.md").is_file(), log)
+}
+
+fn ensure_builtin_init(root: &Path, log: &mut Vec<String>) -> Result<(), String> {
+    let path = root.join(".agents/init.md");
+    if path.is_file() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    fs::write(&path, crate::templates::INIT_TEMPLATE)
+        .map_err(|error| format!("cannot write .agents/init.md: {error}"))?;
+    log.push("created .agents/init.md".to_string());
+    Ok(())
 }
 
 fn finish_prepare(ready: bool, log: &mut Vec<String>) -> Result<bool, String> {
@@ -512,16 +528,16 @@ mod tests {
     #[test]
     fn parses_release_asset_and_rejects_missing_asset() {
         let body = r#"{
-            "tag_name": "v0.1.4",
+            "tag_name": "v0.1.5",
             "assets": [{
                 "name": "agents-exm.zip",
                 "browser_download_url": "https://example.test/agents-exm.zip"
             }]
         }"#;
         let release = parse_release(body).expect("release must parse");
-        assert_eq!(release.tag, "v0.1.4");
+        assert_eq!(release.tag, "v0.1.5");
         assert_eq!(release.asset_url, "https://example.test/agents-exm.zip");
-        assert!(parse_release(r#"{"tag_name":"v0.1.4","assets":[]}"#).is_err());
+        assert!(parse_release(r#"{"tag_name":"v0.1.5","assets":[]}"#).is_err());
         assert!(parse_release(r#"{"tag_name":"","assets":[]}"#).is_err());
     }
 

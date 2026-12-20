@@ -1,4 +1,4 @@
-<!-- agent-guard-preset: rules.md@0.1.4 -->
+<!-- agent-guard-preset: rules.md@0.1.5 -->
 
 # Universal Engineering & Agent Rules
 
@@ -15,7 +15,7 @@ All AI agents and contributors MUST follow these rules. Subjective interpretatio
   3. **Finish**: Run `agent-guard check` **once** before finishing (do NOT run line-count checks after every file edit). If terminal access is disabled, explicitly report that automated checks were not run—never claim they passed.
 
 ## 2. Code Size Limits (Ratchet Enforced)
-- **Limits**: Max **600 lines/file** (controllers/route entries <= **300**); max **80 lines/function** (controller methods <= **40**).
+- **Limits**: Max **600 lines/file**; max **80 lines/function**.
 - **Scope & No Minifying**: Line limits apply to logic/code files only (**excluding CSS, HTML, and static assets**). NEVER collapse multi-line code or styles onto single lines to pass a limit—split into focused modules instead.
 - **Legacy Caps**: Oversized files in `.file-sizes.json` are shrink-only ratchets (never grow). If `.file-sizes.json` is missing, treat caps as empty and run remaining checks normally.
 

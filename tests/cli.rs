@@ -101,7 +101,10 @@ fn closed_api_url() -> String {
 fn valid_repo() -> TestRepo {
     let repo = TestRepo::new();
     repo.write("CLAUDE.md", &format!("{POINTER}\n"));
-    repo.write("agent-guard.toml", "spec_mirror_mode = \"warn\"\n");
+    repo.write(
+        "agent-guard.toml",
+        "spec_mirror_mode = \"warn\"\nforbidden_paths_mode = \"off\"\n",
+    );
     repo.write(".file-sizes.json", LIMITS_JSON);
     repo.write(
         "src/lib.rs",
@@ -216,7 +219,10 @@ fn check_warns_about_a_missing_spec_mirror() {
 #[test]
 fn check_fails_about_a_missing_spec_mirror_in_error_mode() {
     let repo = valid_repo();
-    repo.write("agent-guard.toml", "spec_mirror_mode = \"error\"\n");
+    repo.write(
+        "agent-guard.toml",
+        "spec_mirror_mode = \"error\"\nforbidden_paths_mode = \"off\"\n",
+    );
     repo.remove("spec/lib.md");
     let output = repo.run(&["check"]);
     assert_fails(&output);
@@ -230,6 +236,7 @@ fn check_fails_about_a_missing_spec_mirror_in_error_mode() {
 #[test]
 fn init_scaffolds_a_single_app_repository() {
     let repo = TestRepo::new();
+    fs::create_dir_all(repo.path("src")).expect("cannot create src directory");
     let output = repo.run(&["init"]);
     assert_passes(&output);
     for path in [
@@ -238,13 +245,16 @@ fn init_scaffolds_a_single_app_repository() {
         "CLAUDE.md",
         "agent-guard.toml",
         ".agents/rules.md",
-        ".agents/handoff.md",
         ".agents/skills/agent-guard/SKILL.md",
         ".githooks/pre-commit",
         ".file-sizes.json",
     ] {
         assert!(repo.path(path).is_file(), "missing {path}");
     }
+    assert!(
+        !repo.path(".agents/handoff.md").exists(),
+        "handoff must stay absent when disabled"
+    );
     assert!(repo.path("src").is_dir(), "missing src/");
     assert!(repo.path("spec").is_dir(), "missing spec/");
     let pointer = fs::read_to_string(repo.path("CLAUDE.md")).expect("cannot read CLAUDE.md");
@@ -255,6 +265,11 @@ fn init_scaffolds_a_single_app_repository() {
 #[test]
 fn init_agents_md_includes_jit_spec_loading_and_repository_map() {
     let repo = TestRepo::new();
+    fs::create_dir_all(repo.path("src")).expect("cannot create src directory");
+    repo.write(
+        "agent-guard.toml",
+        "spec_mirror_mode = \"warn\"\nenforce_handoff = true\n",
+    );
     assert_passes(&repo.run(&["init"]));
     let agents = fs::read_to_string(repo.path("AGENTS.md")).expect("cannot read AGENTS.md");
     assert_contains(

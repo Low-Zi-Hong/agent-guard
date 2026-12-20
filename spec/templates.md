@@ -18,24 +18,31 @@ Stores English templates and template builders written by `agent-guard init`.
 
 ### `RULES_TEMPLATE`
 
-- **Input Format**: Compile-time string constant.
-- **Output Format**: Starter `.agents/rules.md` content.
+- **Input Format**: Compile-time `include_str!` constant from `.agents.exm/rules.md`.
+- **Output Format**: Canonical `.agents/rules.md` preset identical byte-for-byte to `.agents.exm/rules.md`.
 - **Brief Process**:
-  - Start without a preset version header so `update` replaces the starter dynamically.
-  - Summarize the single AI entry point, size budgets, CSS/HTML exclusion, and no-minify rule.
-  - Document optional mirrored specs and handoff log, pure source directories, and missing-baseline behavior.
-  - State run-check-once, terminal-disabled honesty, and commit discipline.
+  - Embed the versioned canonical rules preset including its `agent-guard-preset` header.
+  - Document session loop, size budgets without framework-specific controller/route limits, CSS/HTML exclusion, and no-minify rules.
+  - Keep boundaries, layout, and optional module instructions aligned with the canonical file.
+- **Helper Functions**: None.
+
+### `INIT_TEMPLATE`
+
+- **Input Format**: Compile-time `include_str!` constant from `.agents.exm/init.md`.
+- **Output Format**: Canonical `.agents/init.md` initialization blueprint preset.
+- **Brief Process**:
+  - Embed the versioned canonical blueprint including its `agent-guard-preset` header.
+  - Supply `.agents/init.md` when the release archive or cache is unavailable.
 - **Helper Functions**: None.
 
 ### `SKILL_TEMPLATE`
 
 - **Input Format**: Compile-time string constant.
-- **Output Format**: Agent skill Markdown with YAML frontmatter.
+- **Output Format**: Terse agent skill Markdown with YAML frontmatter, at most 20 lines.
 - **Brief Process**:
-  - Declare `name: agent-guard` and a description.
-  - Document `count <paths> --json` and `countline` as targeted inspection tools.
-  - Document terse `check`/`check --all`, `check --json`, `baseline`, and `update`.
-  - Describe incremental defaults, JSON fields, exit codes, and no-minify/terminal-disabled workflow rules.
+  - Declare `name: agent-guard` and a concise description.
+  - Summarize `count <paths> --json`, `check --json`/`--all`/`--sync`, `baseline`, and `update [--dry-run]`.
+  - Require running `check` once before finishing, fixing issues with up to 2 retries, never minifying or deleting tests, and reporting `checks not run` when terminal execution is disabled.
 - **Helper Functions**: None.
 
 ### `HANDOFF_TEMPLATE`
@@ -43,9 +50,8 @@ Stores English templates and template builders written by `agent-guard init`.
 - **Input Format**: Compile-time string constant.
 - **Output Format**: Rolling three-entry `.agents/handoff.md` template.
 - **Brief Process**:
-  - Show the exact entry heading.
-  - Include Changed Files, Decisions, Guard Status, and Next Step sections.
-  - Repeat three placeholder entries.
+  - Show the heading and prepend-at-top instruction.
+  - Include three placeholder decision lines in the `- [YYYY-MM-DD] [folder] [ACTIVE] — ...` format.
 - **Helper Functions**: None.
 
 ## Functions
@@ -70,15 +76,34 @@ Stores English templates and template builders written by `agent-guard init`.
   - Remind contributors not to place Markdown in the source directory.
 - **Helper Functions**: None.
 
-### `agents_template(project, apps) -> String`
+### `agents_template(project, apps, config) -> String`
 
-- **Input Format**: Project name and resolved app list.
-- **Output Format**: Root `AGENTS.md` content with just-in-time spec loading and the repository map.
+- **Input Format**: Project name, resolved app list, and loaded `AgentGuardConfig`.
+- **Output Format**: Root `AGENTS.md` content with optional spec/handoff sections.
 - **Brief Process**:
-  - Render the Just-In-Time Spec Loading rules and Repository Map near the top.
-  - Document the session loop, per-app routing table, and `check`/`check --all` commands.
-  - List forbidden dependencies, no-minify/CSS exclusion, terminal-disabled honesty, and working rules.
-- **Helper Functions**: `app_path`, `push_jit_spec_loading`, `push_repository_map`.
+  - Render Just-In-Time Spec Loading only when `spec_mirror_mode != off`.
+  - Render Repository Map with the handoff row only when `enforce_handoff = true`.
+  - Number session loop steps dynamically, including handoff and spec steps only when enabled.
+  - Add the routing table, commands, and working rules.
+- **Helper Functions**: `app_path`, `push_jit_spec_loading`, `push_repository_map`, `push_step`, `push_working_rules`.
+
+### `push_step(out, step, text)`
+
+- **Input Format**: Mutable `AGENTS.md` buffer, mutable step counter, and step text.
+- **Output Format**: Appends one numbered session-loop line and increments the counter.
+- **Brief Process**:
+  - Write `{step}. {text}` as a line.
+  - Increment the step number.
+- **Helper Functions**: None.
+
+### `push_working_rules(out)`
+
+- **Input Format**: Mutable `AGENTS.md` buffer.
+- **Output Format**: Appends the Forbidden Dependencies and Working Rules sections.
+- **Brief Process**:
+  - List dependency, duplicate-config, pure-source, and ratchet rules.
+  - List English-only, size, no-minify, terminal-disabled honesty, spec-update, staging, and hook rules.
+- **Helper Functions**: None.
 
 ### `push_jit_spec_loading(out)`
 
@@ -90,13 +115,13 @@ Stores English templates and template builders written by `agent-guard init`.
   - List the modify, dependency, and directory-routing rules.
 - **Helper Functions**: None.
 
-### `push_repository_map(out, apps)`
+### `push_repository_map(out, apps, handoff_enabled)`
 
-- **Input Format**: Mutable `AGENTS.md` buffer and resolved app list.
+- **Input Format**: Mutable `AGENTS.md` buffer, resolved app list, and handoff-enabled flag.
 - **Output Format**: Appends the Repository Map table.
 - **Brief Process**:
-  - Write the required source, rules, and handoff rows.
-  - Add one source row per app with its mirrored spec directory.
+  - Write the source and rules rows, plus the handoff row only when enabled.
+  - Add skill, config, and ratchet rows, then one source row per app with its mirrored spec directory.
   - Keep one responsibility per path.
 - **Helper Functions**: `app_path`.
 
@@ -117,9 +142,9 @@ Stores English templates and template builders written by `agent-guard init`.
 - **Input Format**: Compile-time package version.
 - **Output Format**: `.github/workflows/agent-guard.yml` content.
 - **Brief Process**:
-  - Pin the release download URL to `v<CARGO_PKG_VERSION>` and the Linux x86_64 asset.
-  - Install the binary into `/usr/local/bin/agent-guard`.
-  - Run `agent-guard check --all` on push to `main` and pull requests.
+  - Check out the repository with `fetch-depth: 0`.
+  - Pin the release download URL to `v<CARGO_PKG_VERSION>` and the Linux x86_64 asset, installing into `/usr/local/bin/agent-guard`.
+  - On pull requests run `agent-guard check --all --base origin/${{ github.base_ref }}`; on push run `agent-guard check --all`.
 - **Helper Functions**: None.
 
 ### `app_path(app, child) -> String`

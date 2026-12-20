@@ -29,11 +29,13 @@ pub fn run(options: &InitOptions) -> Result<(), String> {
     let root = env::current_dir()
         .map_err(|error| format!("cannot determine current directory: {error}"))?;
     let project = project_name(&root);
-    let apps = build_apps(&options.apps, &project)?;
+    let apps = build_apps(&root, &options.apps, &project)?;
+    let (agent_config, _) =
+        AgentGuardConfig::load_or_default(&root.join(AGENT_CONFIG_FILE))?;
     let mut log = Vec::new();
     let mut init_md_ready = false;
     let result = (|| -> Result<(), String> {
-        scaffold_governance(&root, &project, &apps, options.force, &mut log)?;
+        scaffold_governance(&root, &project, &apps, &agent_config, options.force, &mut log)?;
         scaffold_apps(&root, &apps, options.force, &mut log)?;
         append_gitignore(&root, &mut log)?;
         init_md_ready = agent_exm::prepare(&root, options.force, &mut log)?;
@@ -71,9 +73,9 @@ fn project_name(root: &Path) -> String {
         .to_string()
 }
 
-fn build_apps(names: &[String], project: &str) -> Result<Vec<AppConfig>, String> {
+fn build_apps(root: &Path, names: &[String], project: &str) -> Result<Vec<AppConfig>, String> {
     if names.is_empty() {
-        return Ok(vec![AppConfig::single(project)]);
+        return Ok(default_apps(root, project));
     }
     let mut seen = BTreeSet::new();
     let mut apps = Vec::new();
@@ -91,6 +93,25 @@ fn build_apps(names: &[String], project: &str) -> Result<Vec<AppConfig>, String>
     Ok(apps)
 }
 
+fn default_apps(root: &Path, project: &str) -> Vec<AppConfig> {
+    let Some(src_dir) = detect_source_dir(root) else {
+        return Vec::new();
+    };
+    let mut app = AppConfig::single(project);
+    app.src_dir = src_dir.to_string();
+    vec![app]
+}
+
+fn detect_source_dir(root: &Path) -> Option<&'static str> {
+    if root.join("composer.json").is_file() && root.join("artisan").is_file() {
+        return Some("app");
+    }
+    if root.join("src").is_dir() {
+        return Some("src");
+    }
+    None
+}
+
 fn valid_app_name(name: &str) -> bool {
     !name.is_empty()
         && name != "."
@@ -104,6 +125,7 @@ fn scaffold_governance(
     root: &Path,
     project: &str,
     apps: &[AppConfig],
+    agent_config: &AgentGuardConfig,
     force: bool,
     log: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -114,7 +136,13 @@ fn scaffold_governance(
         force,
         log,
     )?;
-    write(root, "AGENTS.md", &agents_template(project, apps), force, log)?;
+    write(
+        root,
+        "AGENTS.md",
+        &agents_template(project, apps, agent_config),
+        force,
+        log,
+    )?;
     write(
         root,
         "CLAUDE.md",
@@ -130,7 +158,9 @@ fn scaffold_governance(
         log,
     )?;
     write(root, ".agents/rules.md", RULES_TEMPLATE, force, log)?;
-    write(root, ".agents/handoff.md", HANDOFF_TEMPLATE, force, log)?;
+    if agent_config.enforce_handoff {
+        write(root, ".agents/handoff.md", HANDOFF_TEMPLATE, force, log)?;
+    }
     write(root, ".agents/skills/.gitkeep", "", force, log)?;
     write(
         root,

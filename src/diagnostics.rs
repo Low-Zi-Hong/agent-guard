@@ -23,6 +23,7 @@ pub struct Diagnostic {
     pub limit: usize,
     pub hint: String,
     pub more: Option<usize>,
+    pub raw: Option<String>,
 }
 
 impl Diagnostic {
@@ -43,6 +44,7 @@ impl Diagnostic {
             limit,
             hint: hint.into(),
             more: None,
+            raw: None,
         }
     }
 
@@ -52,11 +54,20 @@ impl Diagnostic {
         self
     }
 
+    /// Replace the path/ratio lead with a preformatted message before the arrow.
+    pub fn with_raw(mut self, raw: impl Into<String>) -> Self {
+        self.raw = Some(raw.into());
+        self
+    }
+
     /// Render `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`.
     pub fn render(&self, level: &str) -> String {
+        if let Some(raw) = &self.raw {
+            return format!("{level} {raw} → {}", self.hint);
+        }
         let more = match self.more {
-            Some(count) => format!(" (+{count} more)"),
-            None => String::new(),
+            Some(count) if count > 0 => format!(" (+{count} more)"),
+            _ => String::new(),
         };
         format!(
             "{level} {}:{} {} {}/{}{more} → {}",
@@ -106,6 +117,7 @@ pub fn print_report(
     empty_incremental: bool,
     unsupported: &BTreeMap<String, usize>,
     infos: &[String],
+    show_skipped: bool,
 ) -> ExitCode {
     for warning in warnings {
         eprintln!("{}", format_finding("WARN", warning));
@@ -125,8 +137,10 @@ pub fn print_report(
     for info in infos {
         eprintln!("{info}");
     }
-    if let Some(line) = skipped_line(unsupported) {
-        eprintln!("{line}");
+    if show_skipped {
+        if let Some(line) = skipped_line(unsupported) {
+            eprintln!("{line}");
+        }
     }
     if let Some(line) = assumption_line(assumptions) {
         eprintln!("{line}");

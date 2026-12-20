@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Walks the workspace with `ignore::WalkBuilder` (so `.gitignore` is honored), measures supported source, Markdown, and other non-excluded text files, extracts function spans for supported languages, and records unsupported code extensions for summary reporting.
+Walks the workspace with `ignore::WalkBuilder` (so `.gitignore` is honored), measures supported source, Markdown, and other non-excluded text files, extracts function spans for supported languages, and records unsupported code extensions for conditional summary reporting.
 
 ## Types
 
@@ -43,7 +43,8 @@ Walks the workspace with `ignore::WalkBuilder` (so `.gitignore` is honored), mea
 - **Output Format**: `true` when the extension looks like code but has no function parser.
 - **Brief Process**:
   - Reject supported source extensions, documented non-code text extensions, and excluded static/binary extensions.
-  - Accept remaining extensions such as `go`, `java`, `vue`, `sh`, and `ps1`.
+  - Non-code text includes documentation/config files plus `.example`, `.rules`, `.webmanifest`, `.sh`, `.ps1`, `.lock`, and `.code-workspace`.
+  - Accept remaining extensions such as `go`, `java`, and `vue`.
   - Used by `scan_file` to count unsupported files.
 - **Helper Functions**: `is_source_extension`, `is_excluded_extension`.
 
@@ -150,6 +151,6 @@ Walks the workspace with `ignore::WalkBuilder` (so `.gitignore` is honored), mea
 - CSS, HTML, static assets, binaries, lockfiles, and generated/minified assets are excluded from line limits and workspace scanning.
 - Text cleaning lives in `src/cleaner.rs`; Python triple-quoted docstrings preserve indentation and do not leak `#`, `//`, or mixed quotes into scanner state.
 - Markdown uses total lines; other measured text files and source files use non-blank lines.
-- Unsupported code extensions are measured for file limits and summarized as `INFO skipped <N> unsupported files (...)` in text mode.
+- Unsupported code extensions are measured for file limits and summarized as `INFO skipped <N> unsupported files (...)` in text mode when `--all` or `--verbose` is active.
 - Function detection is a heuristic, not a full parser.
 - Files listed in `generated` are skipped entirely.

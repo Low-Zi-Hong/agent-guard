@@ -70,6 +70,9 @@ enum Commands {
         /// Inspect files changed since this Git ref and compare the baseline to it.
         #[arg(long, value_name = "REF")]
         base: Option<String>,
+        /// Show verbose INFO summaries during incremental checks.
+        #[arg(long)]
+        verbose: bool,
     },
     /// Count lines and functions in files or directories.
     #[command(alias = "countline")]
@@ -101,15 +104,13 @@ fn main() -> ExitCode {
         json: false,
         all: false,
         base: None,
+        verbose: false,
     });
     match command {
         Commands::Init { apps, force, run } => run_init(apps, force, run),
-        Commands::Check {
-            sync,
-            json,
-            all,
-            base,
-        } => run_check(sync, json, all, base),
+        Commands::Check { sync, json, all, base, verbose } => {
+            run_check(sync, json, all, base, verbose)
+        }
         Commands::Count { paths, json } => run_count(paths, json),
         Commands::Baseline { allow_raise } => run_baseline(allow_raise),
         Commands::Update { dry_run } => run_update(dry_run),
@@ -124,7 +125,7 @@ fn run_init(apps: Option<String>, force: bool, run: bool) -> ExitCode {
     };
     match init::run(&options) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => fail(&error),
+        Err(error) => fail_with_config(&error),
     }
 }
 
@@ -144,11 +145,11 @@ fn run_count(paths: Vec<PathBuf>, json: bool) -> ExitCode {
     match count::run(&paths, json) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
-        Err(error) => fail(&error),
+        Err(error) => fail_with_config(&error),
     }
 }
 
-fn run_check(sync: bool, json: bool, all: bool, base: Option<String>) -> ExitCode {
+fn run_check(sync: bool, json: bool, all: bool, base: Option<String>, verbose: bool) -> ExitCode {
     let root = match env::current_dir() {
         Ok(root) => root,
         Err(error) => return fail(&format!("cannot determine current directory: {error}")),
@@ -162,7 +163,7 @@ fn run_check(sync: bool, json: bool, all: bool, base: Option<String>) -> ExitCod
     let (agent_config, agent_present) =
         match AgentGuardConfig::load_or_default(&root.join(AGENT_CONFIG_FILE)) {
             Ok(result) => result,
-            Err(error) => return fail(&error),
+            Err(error) => return fail_with_config(&error),
         };
     let changed = if all {
         None
@@ -172,6 +173,7 @@ fn run_check(sync: bool, json: bool, all: bool, base: Option<String>) -> ExitCod
     let mut messages = Vec::new();
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
+    let mut infos = Vec::new();
     sync_presets(
         &root,
         &agent_config,
@@ -180,18 +182,22 @@ fn run_check(sync: bool, json: bool, all: bool, base: Option<String>) -> ExitCod
         &mut errors,
         &mut warnings,
     );
+    infos.extend(presets::drift_infos(&root));
     let unsupported = check_ratchet(
         &root,
         &agent_config,
         agent_present,
         changed.as_ref(),
+        all,
         &mut errors,
+        &mut warnings,
+        &mut infos,
     );
-    tamper::check_cap_raises(&root, reference, &agent_config, agent_present, &mut errors);
+    tamper::check_cap_raises(&root, reference, &agent_config, agent_present, &mut errors, &mut infos);
     let report = run_policy_checks(&root, &agent_config, changed.as_ref());
     warnings.extend(report.warnings.iter().map(PolicyViolation::finding));
     errors.extend(report.errors.iter().map(PolicyViolation::finding));
-    let infos = report.infos;
+    infos.extend(report.infos);
     let assumptions = if json {
         0
     } else {
@@ -207,6 +213,7 @@ fn run_check(sync: bool, json: bool, all: bool, base: Option<String>) -> ExitCod
         empty_incremental,
         &unsupported,
         &infos,
+        all || verbose,
     )
 }
 
@@ -290,6 +297,7 @@ fn finish_check(
     empty_incremental: bool,
     unsupported: &BTreeMap<String, usize>,
     infos: &[String],
+    show_skipped: bool,
 ) -> ExitCode {
     if json {
         return print_check_json(messages, errors, warnings);
@@ -304,6 +312,7 @@ fn finish_check(
         empty_incremental,
         unsupported,
         infos,
+        show_skipped,
     )
 }
 
@@ -339,7 +348,7 @@ fn run_update(dry_run: bool) -> ExitCode {
     let (agent_config, present) =
         match AgentGuardConfig::load_or_default(&root.join(AGENT_CONFIG_FILE)) {
             Ok(result) => result,
-            Err(error) => return fail(&error),
+            Err(error) => return fail_with_config(&error),
         };
     if !present {
         eprintln!("warning: {AGENT_CONFIG_FILE} not found; no presets configured");
@@ -373,7 +382,10 @@ fn check_ratchet(
     agent_config: &AgentGuardConfig,
     agent_present: bool,
     changed: Option<&BTreeSet<String>>,
+    all: bool,
     errors: &mut Vec<Finding>,
+    warnings: &mut Vec<Finding>,
+    infos: &mut Vec<String>,
 ) -> BTreeMap<String, usize> {
     let path = root.join(CONFIG_FILE);
     let mut config = if path.exists() {
@@ -407,12 +419,10 @@ fn check_ratchet(
     for violation in evaluate(&config, &scan) {
         errors.push(violation.finding());
     }
-    errors.extend(line_length::findings(
-        root,
-        &config.generated,
-        changed,
-        agent_config,
-    ));
+    let line_report = line_length::report(root, &config.generated, changed, agent_config, all);
+    errors.extend(line_report.errors);
+    warnings.extend(line_report.warnings);
+    infos.extend(line_report.infos);
     scan.unsupported
 }
 
@@ -522,7 +532,7 @@ fn run_baseline(allow_raise: bool) -> ExitCode {
             println!("{summary}");
             ExitCode::SUCCESS
         }
-        Err(error) => fail(&error),
+        Err(error) => fail_with_config(&error),
     }
 }
 
@@ -576,4 +586,13 @@ fn write_baseline(allow_raise: bool) -> Result<String, String> {
 fn fail(message: &str) -> ExitCode {
     eprintln!("agent-guard: {message}");
     ExitCode::FAILURE
+}
+
+fn fail_with_config(message: &str) -> ExitCode {
+    if message.starts_with("CONFIG ") {
+        eprintln!("{message}");
+        ExitCode::from(2)
+    } else {
+        fail(message)
+    }
 }

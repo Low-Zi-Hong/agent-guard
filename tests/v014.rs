@@ -149,7 +149,12 @@ fn base_repo(toml: &str) -> TestRepo {
     let repo = TestRepo::new();
     fs::create_dir_all(repo.path("src")).expect("cannot create src directory");
     repo.write("CLAUDE.md", &format!("{POINTER}\n"));
-    repo.write("agent-guard.toml", toml);
+    let toml = if toml.contains("forbidden_paths_mode") {
+        toml.to_string()
+    } else {
+        format!("forbidden_paths_mode = \"off\"\n{toml}")
+    };
+    repo.write("agent-guard.toml", &toml);
     repo.write(".file-sizes.json", LIMITS_JSON);
     repo
 }
@@ -401,7 +406,10 @@ fn line_length_zero_disables_and_unsupported_languages_are_not_checked() {
     assert_eq!(stdout(&zero), "OK\n");
     assert_eq!(stderr(&zero), "");
 
-    repo.write("agent-guard.toml", "max_line_length = 40\n");
+    repo.write(
+        "agent-guard.toml",
+        "forbidden_paths_mode = \"off\"\nmax_line_length = 40\n",
+    );
     repo.write("src/app.js", "const short = 1;\n");
     repo.write("src/tool.go", &format!("package main // {}\n", "x".repeat(120)));
     let go = repo.run(&["check", "--all"]);

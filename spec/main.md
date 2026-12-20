@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `countline`), `baseline`, and `update` (check is the default), and merges preset-sync, size-ratchet, line-length, cap/limit tamper, and architecture-policy findings into terse text or structured JSON reports.
+Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `countline`), `baseline`, and `update` (check is the default), and merges preset-sync, size-ratchet, line-length, cap/limit/policy tamper, and architecture-policy findings plus INFO lines into terse text or structured JSON reports.
 
 ## CLI Types
 
 - `Cli`: clap parser with an optional subcommand.
-- `Commands`: `Init { apps, force, run }`, `Check { sync, json, all, base }`, `Count { paths, json }`, `Baseline { allow_raise }`, and `Update { dry_run }`.
+- `Commands`: `Init { apps, force, run }`, `Check { sync, json, all, base, verbose }`, `Count { paths, json }`, `Baseline { allow_raise }`, and `Update { dry_run }`.
 - `CheckJson`: serializable `passed`, `errors`, `warnings`, and `messages` fields.
 
 ## Functions
@@ -15,9 +15,9 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
 ### `main() -> ExitCode`
 
 - **Input Format**: Process arguments parsed by clap.
-- **Output Format**: Process exit code; `0` on success, `1` on failures.
+- **Output Format**: Process exit code; `0` on success, `1` on failures, `2` on invalid `agent-guard.toml`.
 - **Brief Process**:
-  - Parse the CLI and default to `Commands::Check { sync: false, json: false, all: false, base: None }`.
+  - Parse the CLI and default to `Commands::Check { sync: false, json: false, all: false, base: None, verbose: false }`.
   - Dispatch to `run_init`, `run_check`, `run_count`, `run_baseline`, or `run_update`.
 - **Helper Functions**: `run_init`, `run_check`, `run_count`, `run_baseline`, `run_update`.
 
@@ -27,8 +27,8 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
 - **Output Format**: Exit code after scaffolding and optional agent handoff.
 - **Brief Process**:
   - Split the app list and build `InitOptions` including `run`.
-  - Call `init::run` and map errors to stderr diagnostics.
-- **Helper Functions**: `split_apps`, `init::run`, `fail`.
+  - Call `init::run` and map errors to `fail_with_config`.
+- **Helper Functions**: `split_apps`, `init::run`, `fail_with_config`.
 
 ### `split_apps(value) -> Vec<String>`
 
@@ -42,25 +42,25 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
 ### `run_count(paths, json) -> ExitCode`
 
 - **Input Format**: Target path list and the JSON flag.
-- **Output Format**: Exit code `0` when all targets are readable, otherwise `1`.
+- **Output Format**: Exit code `0` when all targets are readable, `1` on ordinary errors, or `2` on invalid configuration.
 - **Brief Process**:
   - Delegate to `count::run`.
-  - Map `Ok(true)` to success, `Ok(false)` to failure, and fatal errors to `fail`.
-- **Helper Functions**: `count::run`, `fail`.
+  - Map `Ok(true)` to success, `Ok(false)` to failure, and fatal errors to `fail_with_config`.
+- **Helper Functions**: `count::run`, `fail_with_config`.
 
-### `run_check(sync, json, all, base) -> ExitCode`
+### `run_check(sync, json, all, base, verbose) -> ExitCode`
 
-- **Input Format**: Current directory, `agent-guard.toml`, `.file-sizes.json`, and the `--sync`, `--json`, `--all`, and `--base <ref>` inputs.
-- **Output Format**: Exit code with terse diagnostics (`FAIL`/`WARN`, optional `INFO skipped` and `INFO assumptions` lines, or the zero-file `OK` hint) or unchanged structured JSON.
+- **Input Format**: Current directory, `agent-guard.toml`, `.file-sizes.json`, and the `--sync`, `--json`, `--all`, `--base <ref>`, and `--verbose` inputs.
+- **Output Format**: Exit code `0` when clean, `1` for findings, or `2` with a `CONFIG` diagnostic for invalid `agent-guard.toml`; text output uses terse diagnostics (`FAIL`/`WARN`, optional `INFO skipped` and `INFO assumptions` lines, or the zero-file `OK` hint), while JSON stays unchanged.
 - **Brief Process**:
-  - Load the TOML configuration, or defaults when absent.
+  - Load the TOML configuration, or defaults when absent; map parse errors through `fail_with_config` without running checks.
   - Validate `--base` resolves in Git, failing with `cannot resolve --base ref` when it does not.
   - Unless `--all` is set, resolve changed/untracked paths relative to `--base` (default `HEAD`); outside Git, fall back to full scope.
   - Run preset sync first when `--sync` is set or `auto_update_on_check` is true.
-  - Run the size ratchet, line-length findings, tamper comparison against the baseline ref/`HEAD`, and every policy check with the resolved scope.
-  - Collect policy INFO lines and, in text mode only, count `[ASSUMPTION]` observations (incremental added diff lines plus untracked files, or workspace-wide with `--all`).
-  - Pass errors, warnings, assumptions, the empty-incremental flag, unsupported-file counts, and INFO lines to `finish_check`.
-- **Helper Functions**: `git_ref_exists`, `changed_files`, `assumption_count`, `sync_presets`, `check_ratchet`, `tamper::check_cap_raises`, `run_policy_checks`, `finish_check`, `fail`.
+  - Run the size ratchet, line-length report, cap/limit/config-loosening tamper comparison against the baseline ref/`HEAD` (with CI-aware allow-raise and INFO lines), built-in preset drift INFO scan, and every policy check with the resolved scope; merge their errors, warnings, and INFO lines.
+  - Collect policy and tamper INFO lines (including `INFO ALLOW_RAISE ignored in CI` and `INFO preset ... is behind ...`) and, in text mode only, count `[ASSUMPTION]` observations (incremental added diff lines plus untracked files, or workspace-wide with `--all`).
+  - Pass errors, warnings, assumptions, the empty-incremental flag, unsupported-file counts, INFO lines, and `all || verbose` as the skip-summary flag to `finish_check`.
+- **Helper Functions**: `git_ref_exists`, `changed_files`, `assumption_count`, `sync_presets`, `presets::drift_infos`, `check_ratchet`, `tamper::check_cap_raises`, `run_policy_checks`, `finish_check`, `fail_with_config`, `fail`.
 
 ### `sync_presets(root, config, explicit, messages, errors, warnings)`
 
@@ -93,13 +93,13 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
   - Fall back to the canonical TOML config filename.
 - **Helper Functions**: None.
 
-### `finish_check(json, messages, errors, warnings, assumptions, empty_incremental, unsupported, infos) -> ExitCode`
+### `finish_check(json, messages, errors, warnings, assumptions, empty_incremental, unsupported, infos, show_skipped) -> ExitCode`
 
-- **Input Format**: JSON flag, sync messages, errors, warnings, observed assumption count, whether an incremental scan selected zero files, unsupported-file counts by extension, and policy INFO lines.
+- **Input Format**: JSON flag, sync messages, errors, warnings, observed assumption count, whether an incremental scan selected zero files, unsupported-file counts by extension, policy INFO lines, and skip-summary visibility flag.
 - **Output Format**: Unchanged JSON document or human-readable report plus the exit code.
 - **Brief Process**:
   - In JSON mode, call `print_check_json` with the unchanged fields and no extra output.
-  - Otherwise print sync messages and delegate to `print_report` with the assumption count, empty-incremental flag, unsupported counts, and INFO lines.
+  - Otherwise print sync messages and delegate to `print_report` with the assumption count, empty-incremental flag, unsupported counts, INFO lines, and skip-summary flag.
 - **Helper Functions**: `print_check_json`, `print_report`.
 
 ### `print_check_json(messages, errors, warnings) -> ExitCode`
@@ -115,26 +115,26 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
 ### `run_update(dry_run) -> ExitCode`
 
 - **Input Format**: Current directory, `agent-guard.toml`, and the `--dry-run` flag.
-- **Output Format**: Exit code plus one line per created, updated, or failed preset.
+- **Output Format**: Exit code (`2` for invalid config) plus one line per created, updated, or failed preset.
 - **Brief Process**:
-  - Load the TOML configuration, or defaults when absent.
+  - Load the TOML configuration, or defaults when absent; map parse errors through `fail_with_config`.
   - Report that no preset files are configured and return success when the list is empty.
   - Run `presets::sync` and print its messages and warnings.
   - Print every error and return failure when any remote or write operation failed.
-- **Helper Functions**: `AgentGuardConfig::load_or_default`, `presets::sync`, `fail`.
+- **Helper Functions**: `AgentGuardConfig::load_or_default`, `presets::sync`, `fail_with_config`, `fail`.
 
-### `check_ratchet(root, agent_config, agent_present, changed, errors) -> BTreeMap<String, usize>`
+### `check_ratchet(root, agent_config, agent_present, changed, all, errors, warnings, infos) -> BTreeMap<String, usize>`
 
-- **Input Format**: Workspace root, loaded TOML config, presence flag, optional changed paths, and output list.
-- **Output Format**: Appends structured ratchet and line-length findings to `errors` and returns unsupported code counts by extension.
+- **Input Format**: Workspace root, loaded TOML config, presence flag, optional changed paths, `--all` flag, and output buffers.
+- **Output Format**: Appends structured ratchet and line-length findings or INFO lines to the buffers and returns unsupported code counts by extension.
 - **Brief Process**:
   - Load `.file-sizes.json`, or use default empty caps when it is missing.
   - Report unreadable or invalid `.file-sizes.json` as a `RATCHET` finding carrying `parse_error 0/1` metadata.
   - Override limits with TOML thresholds when TOML exists and scope caps to changed paths.
   - Treat changed paths only as a file filter; scan and measure the entire content of every selected file.
-  - Append every `Violation::finding`, which maps to `file_lines`, `fn_lines`, `md_lines`, `ratchet`, or `stale_cap`, then append `line_length::findings`.
-  - Return `scan.unsupported` for the text-mode skipped summary.
-- **Helper Functions**: `Config::load`, `scope_config`, `scan_workspace_filtered`, `evaluate`, `line_length::findings`, `Finding::with_diagnostic`.
+  - Append every `Violation::finding`, which maps to `file_lines`, `fn_lines`, `md_lines`, `ratchet`, or `stale_cap`.
+  - Run `line_length::report` with unmatched-pattern reporting only under `--all`, append its errors/warnings/infos, and return `scan.unsupported` for the text-mode skipped summary.
+- **Helper Functions**: `Config::load`, `scope_config`, `scan_workspace_filtered`, `evaluate`, `line_length::report`, `Finding::with_diagnostic`.
 
 ### `changed_files(root, base) -> Option<BTreeSet<String>>`
 
@@ -181,8 +181,8 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
 - **Output Format**: Exit code and baseline summary or refusal diagnostic.
 - **Brief Process**:
   - Call `write_baseline(allow_raise)`.
-  - Print the summary on success or a stderr diagnostic on failure.
-- **Helper Functions**: `write_baseline`, `fail`.
+  - Print the summary on success or map errors through `fail_with_config` on failure.
+- **Helper Functions**: `write_baseline`, `fail_with_config`.
 
 ### `write_baseline(allow_raise) -> Result<String, String>`
 
@@ -193,7 +193,7 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
   - Prefer TOML limits, then existing JSON limits, then defaults.
   - Scan, keep only over-limit entries via `baseline_from_scan`, and save.
   - Unless `--allow-raise` is set, refuse with `raise_refusal` when any existing cap would grow relative to disk or `HEAD`.
-  - Also refuse with `tamper::baseline_new_file_refusal` when a new cap would target a file absent from `HEAD`; lowered caps and new caps for `HEAD` files pass.
+  - Also refuse with `tamper::baseline_new_file_refusal` when a new cap targets a file absent from `HEAD` or exceeds the file's `HEAD` line count; lowered caps and new caps within `HEAD` counts pass.
 - **Helper Functions**: `AgentGuardConfig::load_or_default`, `Config::load`, `scan_workspace`, `baseline_from_scan`, `raise_refusal`, `tamper::baseline_head_raise_refusal`, `tamper::baseline_new_file_refusal`, `Config::save`.
 
 ### `fail(message) -> ExitCode`
@@ -204,3 +204,13 @@ Defines the `agent-guard` CLI, dispatches `init`, `check`, `count` (alias `count
   - Prefix the message with the binary name.
   - Write it to stderr and return the failure exit code.
 - **Helper Functions**: None.
+
+### `fail_with_config(message) -> ExitCode`
+
+- **Input Format**: Error message that may be a rendered `CONFIG ...` diagnostic.
+- **Output Format**: Exit code `2` for `CONFIG ` messages, otherwise the normal `fail` behavior.
+- **Brief Process**:
+  - Detect messages starting with `CONFIG `.
+  - Write those messages verbatim to stderr and return exit code `2`.
+  - Delegate all other messages to `fail`.
+- **Helper Functions**: `fail`.

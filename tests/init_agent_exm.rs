@@ -241,7 +241,7 @@ fn init_caches_release_asset_and_extracts_templates() {
     assert_passes(&output);
 
     assert_eq!(repo.read(".agents/init.md"), "# Blueprint\nExecute every step.\n");
-    assert_contains(&repo.read(".agents/rules.md"), "# Repository Rules");
+    assert_contains(&repo.read(".agents/rules.md"), "# Agent Rules");
     assert_contains(&repo.read("agent-guard.toml"), "max_file_lines = 600");
     assert!(!repo.path(".agents/agent-guard.toml").exists());
     assert_eq!(server.hits(), (1, 1));
@@ -333,15 +333,21 @@ fn init_uses_stale_cache_when_release_check_fails() {
 }
 
 #[test]
-fn init_succeeds_offline_without_cache_and_skips_prompt() {
+fn init_succeeds_offline_without_cache_and_uses_embedded_init() {
     let repo = TestRepo::new();
     let output = repo.run(&["init"], &closed_api_url(), &[]);
     assert_passes(&output);
     let text = stdout(&output);
     assert_contains(&text, "warning: cannot check agents-exm.zip release:");
-    assert_contains(&text, "skipped agent prompt (.agents/init.md unavailable)");
-    assert!(!text.contains("Run this prompt with your AI agent:"));
-    assert!(!repo.path(".agents/init.md").exists());
+    assert_contains(&text, "created .agents/init.md");
+    assert_contains(&text, "Run this prompt with your AI agent:");
+    assert_contains(&text, PROMPT);
+    let canonical = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".agents.exm/init.md");
+    let expected = fs::read(canonical).expect("read canonical init blueprint");
+    assert_eq!(
+        fs::read(repo.path(".agents/init.md")).expect("read embedded init blueprint"),
+        expected
+    );
     assert!(!repo.cache_dir().join("agents-exm.zip").exists());
     assert!(repo.path("CLAUDE.md").is_file());
 }

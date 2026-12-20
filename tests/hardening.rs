@@ -128,6 +128,7 @@ fn legacy_repo(lines: usize, cap: usize) -> TestRepo {
 fn clean_repo() -> TestRepo {
     let repo = TestRepo::new();
     repo.write("CLAUDE.md", &format!("{POINTER}\n"));
+    repo.write("agent-guard.toml", "forbidden_paths_mode = \"off\"\n");
     repo.write(".file-sizes.json", LIMITS_JSON);
     repo
 }
@@ -317,7 +318,7 @@ fn unsupported_languages_emit_one_skipped_summary() {
     assert_eq!(stdout(&output), "OK\n");
     assert_eq!(
         stderr(&output),
-        "INFO skipped 5 unsupported files (.go ×2, .java ×1, .sh ×1, .vue ×1)\n"
+        "INFO skipped 4 unsupported files (.go ×2, .java ×1, .vue ×1)\n"
     );
 
     let json = repo.run(&["check", "--all", "--json"]);
@@ -348,7 +349,8 @@ fn minified_line_fails_while_urls_comments_ignores_and_assets_pass() {
     let repo = clean_repo();
     repo.write(
         "agent-guard.toml",
-        "max_line_length = 200\nline_length_ignore = [\"src/generated/*\", \"allow-long-line\"]\n",
+        "forbidden_paths_mode = \"off\"\nmax_line_length = 200\n\
+         line_length_ignore = [\"src/generated/*\", \"allow-long-line\"]\n",
     );
     let comment = format!("// {}", "comment ".repeat(30));
     let url_line = format!(
@@ -382,7 +384,7 @@ fn minified_line_fails_while_urls_comments_ignores_and_assets_pass() {
     assert_eq!(
         stderr(&output),
         format!(
-            "FAIL src/app.js:4 line_length {actual}/200 (+0 more) → split the line; do not minify\n"
+            "FAIL src/app.js:4 line_length {actual}/200 → split the line; do not minify\n"
         )
     );
 }
@@ -390,7 +392,10 @@ fn minified_line_fails_while_urls_comments_ignores_and_assets_pass() {
 #[test]
 fn custom_max_line_length_is_applied() {
     let repo = clean_repo();
-    repo.write("agent-guard.toml", "max_line_length = 60\n");
+    repo.write(
+        "agent-guard.toml",
+        "forbidden_paths_mode = \"off\"\nmax_line_length = 60\n",
+    );
     let long_line = format!("const compact = \"{}\";", "x".repeat(60));
     repo.write("src/app.js", &format!("{long_line}\n"));
 
@@ -399,7 +404,7 @@ fn custom_max_line_length_is_applied() {
     assert_eq!(
         stderr(&output),
         format!(
-            "FAIL src/app.js:1 line_length {}/60 (+0 more) → split the line; do not minify\n",
+            "FAIL src/app.js:1 line_length {}/60 → split the line; do not minify\n",
             long_line.chars().count()
         )
     );

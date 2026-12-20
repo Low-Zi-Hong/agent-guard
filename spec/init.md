@@ -24,11 +24,12 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
 - **Output Format**: `Ok(())` after scaffolding, or a readable error string.
 - **Brief Process**:
   - Resolve the project name and app layouts.
+  - Load existing `agent-guard.toml` or defaults so optional AGENTS/handoff sections follow current policy.
   - Scaffold governance files and app directories, then append default forbidden paths to `.gitignore` without duplicates.
-  - Refresh the `agents-exm.zip` cache and unpack it into `.agents/`.
+  - Refresh the `agents-exm.zip` cache and unpack it into `.agents/`, falling back to the embedded `init.md`.
   - Configure Git hooks, initialize `.file-sizes.json`, and print every log line.
   - After success, launch a detected agent CLI or print the `.agents/init.md` prompt.
-- **Helper Functions**: `project_name`, `build_apps`, `scaffold_governance`, `scaffold_apps`, `agent_exm::prepare`, `configure_git_hooks`, `initialize_baseline`, `finish_agent_handoff`.
+- **Helper Functions**: `project_name`, `build_apps`, `AgentGuardConfig::load_or_default`, `scaffold_governance`, `scaffold_apps`, `agent_exm::prepare`, `configure_git_hooks`, `initialize_baseline`, `finish_agent_handoff`.
 
 ### `finish_agent_handoff(root, init_md_ready, run) -> Result<(), String>`
 
@@ -49,15 +50,35 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
   - Fall back to `app` for empty or non-UTF-8 names.
 - **Helper Functions**: None.
 
-### `build_apps(names, project) -> Result<Vec<AppConfig>, String>`
+### `build_apps(root, names, project) -> Result<Vec<AppConfig>, String>`
 
-- **Input Format**: Requested app names and the project name.
-- **Output Format**: Resolved single-app or multi-app layouts.
+- **Input Format**: Workspace root, requested app names, and the project name.
+- **Output Format**: Resolved multi-app layouts, a detected single-app layout, or an empty list when no source directory exists.
 - **Brief Process**:
-  - Use one root app when no names were supplied.
-  - Validate each name and drop duplicates.
+  - Use `default_apps` when no names were supplied.
+  - Validate each explicit name and drop duplicates.
   - Build `AppConfig::named` entries rooted at the app name.
-- **Helper Functions**: `valid_app_name`, `AppConfig::single`, `AppConfig::named`.
+- **Helper Functions**: `default_apps`, `valid_app_name`, `AppConfig::named`.
+
+### `default_apps(root, project) -> Vec<AppConfig>`
+
+- **Input Format**: Workspace root and project name.
+- **Output Format**: One root app configured with a detected source directory, or an empty list.
+- **Brief Process**:
+  - Detect the source directory with `detect_source_dir`.
+  - Return an empty list when no source directory is present.
+  - Otherwise build `AppConfig::single` and set its `src_dir`.
+- **Helper Functions**: `detect_source_dir`, `AppConfig::single`.
+
+### `detect_source_dir(root) -> Option<&'static str>`
+
+- **Input Format**: Workspace root path.
+- **Output Format**: `Some("app")` for Laravel, `Some("src")` for an existing `src/`, or `None`.
+- **Brief Process**:
+  - Detect Laravel when both `composer.json` and `artisan` are files.
+  - Otherwise use the existing `src/` directory when present.
+  - Return `None` when neither layout exists.
+- **Helper Functions**: None.
 
 ### `valid_app_name(name) -> bool`
 
@@ -68,23 +89,24 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
   - Reject forward and backward path separators.
 - **Helper Functions**: None.
 
-### `scaffold_governance(root, project, apps, force, log)`
+### `scaffold_governance(root, project, apps, agent_config, force, log)`
 
-- **Input Format**: Workspace root, project name, app list, force flag, and log buffer.
+- **Input Format**: Workspace root, project name, app list, loaded `AgentGuardConfig`, force flag, and log buffer.
 - **Output Format**: Writes or skips root governance files.
 - **Brief Process**:
-  - Write `README.md`, `AGENTS.md`, `CLAUDE.md`, and `agent-guard.toml`.
-  - Write `.agents/rules.md`, `.agents/handoff.md`, and both `.gitkeep` files.
-  - Create `.agents/skills/agent-guard/SKILL.md` when missing, regardless of `--force`.
+  - Write `README.md`, config-aware `AGENTS.md`, `CLAUDE.md`, and `agent-guard.toml`.
+  - Write embedded `.agents/rules.md`; write `.agents/handoff.md` only when `enforce_handoff = true`.
+  - Write both `.gitkeep` files and create `.agents/skills/agent-guard/SKILL.md` when missing, regardless of `--force`.
   - Write the pinned `.github/workflows/agent-guard.yml` workflow.
   - Write `.githooks/pre-commit` and mark it executable.
-- **Helper Functions**: `write`, `mark_executable`, template builders.
+- **Helper Functions**: `write`, `mark_executable`, `agents_template`, template builders.
 
 ### `scaffold_apps(root, apps, force, log)`
 
 - **Input Format**: Workspace root, app list, force flag, and log buffer.
-- **Output Format**: Creates each app's source and spec directories.
+- **Output Format**: Creates each resolved app's source and spec directories; no-op when the app list is empty.
 - **Brief Process**:
+  - Iterate only resolved apps; skip all directory creation when `apps` is empty.
   - Ensure `<src_dir>/` and `<spec_dir>/` exist.
   - Write `<spec_dir>/.gitkeep`.
   - Write `<app>/README.md` for named apps; the root app uses the project README.

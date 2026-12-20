@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Defines the shared terse diagnostic contract for `agent-guard check`, renders findings as `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> (+<more> more) → <fix_hint>`, prints the text report with zero-file, skip, INFO, and assumption summaries, and counts non-blocking `[ASSUMPTION]` observations in eligible source code files for incremental and full scans.
+Defines the shared terse diagnostic contract for `agent-guard check`, renders findings as `<LEVEL> <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`, prints the text report with zero-file, conditional skip, INFO, and assumption summaries, and counts non-blocking `[ASSUMPTION]` observations in eligible source code files for incremental and full scans.
 
 ## Constants
 
@@ -19,14 +19,15 @@ Defines the shared terse diagnostic contract for `agent-guard check`, renders fi
 
 ### `Diagnostic`
 
-- **Input Format**: Resolved path, 1-based line, rule identifier, actual count, limit count, and fix hint.
-- **Output Format**: Structured fields rendered into one terse diagnostic line.
+- **Input Format**: Resolved path, 1-based line, rule identifier, actual count, limit count, fix hint, and optional raw lead text.
+- **Output Format**: Structured fields rendered into one terse diagnostic line or a raw-lead warning line.
 - **Brief Process**:
-  - Store path, line, rule ID, actual/limit pair, hint, and optional additional-finding count.
+  - Store path, line, rule ID, actual/limit pair, hint, optional additional-finding count, and optional raw lead.
   - Render `LEVEL` passed by the caller so errors become `FAIL` and warnings become `WARN`.
-  - Insert ` (+N more)` between the ratio and arrow only when `more` is set.
+  - Use the standard layout unless a raw lead is set, then render `LEVEL <raw> → <hint>`.
+  - Insert ` (+N more)` between the ratio and arrow only when `more` is present and greater than zero.
   - Keep rendering independent from JSON serialization.
-- **Helper Functions**: `Diagnostic::new`, `Diagnostic::with_more`, `Diagnostic::render`.
+- **Helper Functions**: `Diagnostic::new`, `Diagnostic::with_more`, `Diagnostic::with_raw`, `Diagnostic::render`.
 
 ## Functions
 
@@ -48,13 +49,23 @@ Defines the shared terse diagnostic contract for `agent-guard check`, renders fi
   - Return the diagnostic for builder-style chaining.
 - **Helper Functions**: None.
 
+### `Diagnostic::with_raw(raw) -> Self`
+
+- **Input Format**: Preformatted lead text such as `apps.<name> src_dir '<dir>' not found`.
+- **Output Format**: Updated `Diagnostic` carrying `Some(raw)`.
+- **Brief Process**:
+  - Store the raw lead for text rendering.
+  - Return the diagnostic for builder-style chaining.
+- **Helper Functions**: None.
+
 ### `Diagnostic::render(level) -> String`
 
 - **Input Format**: Diagnostic fields and a level label (`FAIL`, `WARN`, or another caller-supplied level).
-- **Output Format**: `<LEVEL> <path>:<line> <rule_id> <actual>/<limit>[ (+<more> more)] → <fix_hint>`.
+- **Output Format**: `<LEVEL> <path>:<line> <rule_id> <actual>/<limit>[ (+<more> more)] → <fix_hint>`, or `<LEVEL> <raw> → <fix_hint>` when `raw` is set.
 - **Brief Process**:
-  - Format the level, path, 1-based line, rule ID, and actual/limit pair.
-  - When `more` is present, append ` (+N more)` before the arrow.
+  - If `raw` is set, emit the level, raw lead, Unicode arrow, and hint.
+  - Otherwise format the level, path, 1-based line, rule ID, and actual/limit pair.
+  - When `more` is present and positive, append ` (+N more)` before the arrow; omit the suffix for zero or absent counts.
   - Append the Unicode arrow and fix hint.
 - **Helper Functions**: None.
 
@@ -88,15 +99,15 @@ Defines the shared terse diagnostic contract for `agent-guard check`, renders fi
   - Join entries with `, ` inside parentheses.
 - **Helper Functions**: None.
 
-### `print_report(errors, warnings, assumptions, empty_incremental, unsupported, infos) -> ExitCode`
+### `print_report(errors, warnings, assumptions, empty_incremental, unsupported, infos, show_skipped) -> ExitCode`
 
-- **Input Format**: Collected error and warning findings, observed assumption count, empty-incremental flag, unsupported-file counts by extension, and extra INFO lines.
+- **Input Format**: Collected error and warning findings, observed assumption count, empty-incremental flag, unsupported-file counts by extension, extra INFO lines, and skip-summary visibility flag.
 - **Output Format**: `0` when no errors exist, otherwise `1`; stdout is strictly `OK` on success; diagnostics and INFO summaries go to stderr.
 - **Brief Process**:
   - Print each warning to stderr as `WARN <path>:<line> <rule_id> <actual>/<limit> → <fix_hint>`.
   - On success print `OK` to stdout; emit `INFO 0 files checked; use --all in CI` to stderr when a clean incremental scan selected zero files.
   - On failure print each `FAIL` line to stderr and return failure.
-  - Append supplied `infos` lines, then `skipped_line` and `assumption_line`, to stderr without changing the exit code.
+  - Append supplied `infos` lines, then `skipped_line` only when `show_skipped` is true, and finally `assumption_line` to stderr without changing the exit code.
   - Keep JSON output unchanged because `print_report` is used only in text mode.
 - **Helper Functions**: `format_finding`, `skipped_line`, `assumption_line`.
 

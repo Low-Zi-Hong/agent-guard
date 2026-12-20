@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Caches the latest `agents-exm.zip` release asset under `~/.agent-guard/cache/`, refreshes it only when missing or when the release tag changes, safely unpacks it into `.agents/`, and either prints the `.agents/init.md` prompt or launches a detected local agent CLI.
+Caches the latest `agents-exm.zip` release asset under `~/.agent-guard/cache/`, refreshes it only when missing or when the release tag changes, safely unpacks it into `.agents/`, falls back to the embedded `init.md` preset when unavailable, and either prints the `.agents/init.md` prompt or launches a detected local agent CLI.
 
 ## Constants
 
@@ -42,10 +42,21 @@ Caches the latest `agents-exm.zip` release asset under `~/.agent-guard/cache/`, 
 - **Output Format**: Whether `.agents/init.md` is available, or an extraction error.
 - **Brief Process**:
   - Ensure the cached archive exists and is current when the release lookup succeeds.
-  - Extract into `<root>/.agents/`, skipping existing targets unless `force` is set.
+  - When no archive or cache is available, write the embedded `INIT_TEMPLATE` if `.agents/init.md` is missing.
+  - Extract into `<root>/.agents/`, skipping existing targets unless `force` is set, then write the embedded `INIT_TEMPLATE` only if `.agents/init.md` is still missing.
   - Invalidate the cache and return an error when extraction fails.
   - Report readiness and note when the prompt is skipped.
-- **Helper Functions**: `ensure_cache`, `extract_archive`, `invalidate_cache`, `finish_prepare`.
+- **Helper Functions**: `ensure_cache`, `ensure_builtin_init`, `extract_archive`, `invalidate_cache`, `finish_prepare`.
+
+### `ensure_builtin_init(root, log) -> Result<(), String>`
+
+- **Input Format**: Workspace root and log buffer.
+- **Output Format**: `Ok(())` after ensuring `.agents/init.md` exists, or a write error.
+- **Brief Process**:
+  - Return early when `.agents/init.md` already exists.
+  - Create the parent directory when needed.
+  - Write `templates::INIT_TEMPLATE` and log `created .agents/init.md`.
+- **Helper Functions**: `templates::INIT_TEMPLATE`.
 
 ### `finish_prepare(ready, log) -> Result<bool, String>`
 

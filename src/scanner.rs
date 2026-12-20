@@ -18,8 +18,8 @@ const EXCLUDED_EXTENSIONS: &[&str] = &[
 ];
 const NON_CODE_TEXT_EXTENSIONS: &[&str] = &[
     "md", "markdown", "txt", "text", "rst", "adoc", "toml", "json", "jsonc", "json5",
-    "yaml", "yml", "ini", "cfg", "conf", "env", "properties", "csv", "tsv", "xml", "plist",
-    "log",
+    "yaml", "yml", "ini", "cfg", "conf", "env", "example", "rules", "webmanifest", "sh",
+    "ps1", "lock", "code-workspace", "properties", "csv", "tsv", "xml", "plist", "log",
 ];
 
 /// Return true when an extension belongs to a supported source language.
