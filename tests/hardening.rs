@@ -317,7 +317,7 @@ fn unsupported_languages_emit_one_skipped_summary() {
     assert_eq!(stdout(&output), "OK\n");
     assert_eq!(
         stderr(&output),
-        "INFO skipped 5 unsupported files (.go ×2, .java ×1, .sh ×1, .vue ×1)\n"
+        "INFO skipped 4 unsupported files (.go ×2, .java ×1, .vue ×1)\n"
     );
 
     let json = repo.run(&["check", "--all", "--json"]);
@@ -382,7 +382,7 @@ fn minified_line_fails_while_urls_comments_ignores_and_assets_pass() {
     assert_eq!(
         stderr(&output),
         format!(
-            "FAIL src/app.js:4 line_length {actual}/200 (+0 more) → split the line; do not minify\n"
+            "FAIL src/app.js:4 line_length {actual}/200 → split the line; do not minify\n"
         )
     );
 }
@@ -399,7 +399,7 @@ fn custom_max_line_length_is_applied() {
     assert_eq!(
         stderr(&output),
         format!(
-            "FAIL src/app.js:1 line_length {}/60 (+0 more) → split the line; do not minify\n",
+            "FAIL src/app.js:1 line_length {}/60 → split the line; do not minify\n",
             long_line.chars().count()
         )
     );

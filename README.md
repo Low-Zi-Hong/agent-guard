@@ -67,7 +67,7 @@ Running `agent-guard` without a subcommand is the same as `agent-guard check`.
 | Check | Default | Measurement |
 | --- | --- | --- |
 | Size ratchet | Yes | 600 lines per source file, 80 per function, 250 per Markdown file |
-| Code line length | Yes | 200 characters on supported source files; `0` disables; comments, `class=`, `className=`, `http://`, `https://`, lockfiles, minified assets, and `line_length_ignore` are exempt |
+| Code line length | Yes | 200 characters on supported source files; `line_length_mode` is `"error"` (default), `"warn"`, or `"off"`; `0` disables; comments, `class=`, `className=`, `class:list`, `cva(`, `cn(`, `clsx(`, `twMerge(`, `http://`, `https://`, `data:`, `base64,`, `d="`, lockfiles, minified assets, and `line_length_ignore` prefixes/globs are exempt |
 | Pointer files | Yes | Every listed file (default `CLAUDE.md`) trims to exactly the required line |
 | Pure source directories | Yes | No `.md` files inside `src_dir` |
 | Forbidden paths | Off in code; `init` writes `error` | Git-tracked tool files and directories are rejected |
@@ -90,9 +90,9 @@ Text output uses one terse line per finding:
 - `FAIL` lines fail the check (`1`); `WARN` lines are non-blocking and still exit `0`.
 - Rule IDs include `file_lines`, `fn_lines`, `md_lines`, `line_length`, `md_in_src`, `spec_mirror`, `spec_orphan`, `spec_stub`, `forbidden_path`, `pointer_file`, `claude_pointer`, `ratchet`, `cap_raised`, `cap_added`, `limit_raised`, `parse_error`, `handoff`, and `preset`.
 - Forbidden paths render `FAIL <path>:1 forbidden_path 1/0 → git rm --cached it and add to .gitignore` (`WARN` in warn mode). Outside Git the check is skipped with `INFO forbidden_paths skipped (not a git repository)`.
-- Line length emits at most one line per file: `FAIL <path>:<line> line_length <len>/<limit> (+<more> more) → split the line; do not minify`.
+- Line length emits at most one line per file: `FAIL <path>:<line> line_length <len>/<limit>[ (+<more> more)] → split the line; do not minify` (omit the suffix when only one line is over; `warn` mode uses `WARN` and exits `0`; `off` disables). Ignore entries match directory prefixes with or without a trailing `/` and `*`/`**` globs; unmatched patterns emit `INFO line_length_ignore pattern '<p>' matched no files` only under `--all`.
 - A clean pass prints `OK` to stdout; an incremental pass selecting zero files still prints strictly `OK` to stdout and `INFO 0 files checked; use --all in CI` to stderr. Findings print to stderr.
-- Unsupported code files are measured for size limits without function parsing and summarized as `INFO skipped <N> unsupported files (.go ×<count>, ...)`.
+- Unsupported code files are measured for size limits without function parsing and summarized as `INFO skipped <N> unsupported files (.go ×<count>, ...)` only when `--all` or `--verbose` is passed; non-code extensions such as `.example`, `.rules`, `.webmanifest`, `.sh`, `.ps1`, `.yml`, `.yaml`, `.json`, `.toml`, `.md`, `.txt`, `.lock`, and `.code-workspace` are excluded from this summary.
 - Positive observations append `INFO assumptions <N> → list and confirm each [ASSUMPTION] in your final report`.
 - `--json` keeps `{ "passed", "errors", "warnings", "messages" }` unchanged for machine consumers.
 
@@ -129,9 +129,9 @@ Text output uses one terse line per finding:
 
 Writes governance files, hooks, the pinned CI workflow, app directories, a skill, `.gitignore` entries, and the initial baseline. `--apps` enables multi-app mode; `--force` overwrites existing scaffold files. `init` caches the latest `agents-exm.zip` GitHub release asset under `~/.agent-guard/cache/`, unpacks it into `.agents/`, and prints a prompt for `.agents/init.md` (or with `--run` launches `opencode`, `claude`, or `codex`).
 
-### `agent-guard check [--all] [--base <ref>] [--sync] [--json]`
+### `agent-guard check [--all] [--base <ref>] [--sync] [--json] [--verbose]`
 
-Runs the size ratchet, line-length policy, tamper protection, and every architecture policy check. Passing text output is `OK`; findings print `FAIL`/`WARN` lines, and assumptions or INFO lines append to stderr. `--sync` pulls newer presets first; explicit sync failures fail the check, while automatic sync failures warn and continue offline. `--json` emits unchanged `passed`, `errors`, `warnings`, and `messages`.
+Runs the size ratchet, line-length policy, tamper protection, and every architecture policy check. Passing text output is `OK`; findings print `FAIL`/`WARN` lines, and assumptions or INFO lines append to stderr. `--verbose` shows the unsupported-file skip summary during incremental runs (also shown with `--all`). `--sync` pulls newer presets first; explicit sync failures fail the check, while automatic sync failures warn and continue offline. `--json` emits unchanged `passed`, `errors`, `warnings`, and `messages`.
 
 ### `agent-guard count <paths> [--json]` / `countline`
 
@@ -154,6 +154,7 @@ max_file_lines = 600
 max_function_lines = 80
 max_markdown_lines = 250
 max_line_length = 200
+line_length_mode = "error"
 forbidden_paths_mode = "error"
 enforce_claude_pointer = true
 pointer_files = ["CLAUDE.md"]
@@ -177,7 +178,7 @@ src_dir = "src"
 spec_dir = "spec"
 ```
 
-- `max_line_length` (default `200`, `0` disables) applies only to supported source extensions and exempts lines containing `class=`, `className=`, `http://`, or `https://`; `line_length_ignore` lists path or line substrings/globs.
+- `max_line_length` (default `200`, `0` disables) applies only to supported source extensions, exempts lines containing `class=`, `className=`, `class:list`, `cva(`, `cn(`, `clsx(`, `twMerge(`, `http://`, `https://`, `data:`, `base64,`, or `d="`, and reports one finding per file with `(+N more)` only when `N > 0`. `line_length_mode` accepts `"error"` (default), `"warn"`, or `"off"`. `line_length_ignore` lists directory prefixes (trailing `/` optional) or `*`/`**` globs matched against paths, plus line substrings/globs.
 - `forbidden_paths_mode`: `"off"`, `"warn"`, or `"error"`; `init` writes `"error"`. `forbidden_paths_extra` adds patterns and `forbidden_paths_allow` exempts paths. Default list: `.claude/`, `.cursor/`, `.gemini/`, `.junie/`, `.windsurf/`, `.roo/`, `.continue/`, `.agent/`, `.clinerules`, `.cursorrules`, `.windsurfrules`, `.github/copilot-instructions.md`, `AGENT.md`, `.aider*`, plus `GEMINI.md` unless listed in `pointer_files`. `.agent/` never matches `.agents/` or `.agents.exm/`.
 - `pointer_files` defaults to `["CLAUDE.md"]`; `enforce_claude_pointer = false` remains a compatibility switch that disables pointer checks.
 - `spec_mirror_mode`: `"off"` (default), `"warn"`, or `"error"`; when active, missing mirrors and orphan specs follow the mode, while stubs under 5 non-blank lines always warn.

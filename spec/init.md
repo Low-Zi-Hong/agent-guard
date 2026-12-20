@@ -49,15 +49,35 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
   - Fall back to `app` for empty or non-UTF-8 names.
 - **Helper Functions**: None.
 
-### `build_apps(names, project) -> Result<Vec<AppConfig>, String>`
+### `build_apps(root, names, project) -> Result<Vec<AppConfig>, String>`
 
-- **Input Format**: Requested app names and the project name.
-- **Output Format**: Resolved single-app or multi-app layouts.
+- **Input Format**: Workspace root, requested app names, and the project name.
+- **Output Format**: Resolved multi-app layouts, a detected single-app layout, or an empty list when no source directory exists.
 - **Brief Process**:
-  - Use one root app when no names were supplied.
-  - Validate each name and drop duplicates.
+  - Use `default_apps` when no names were supplied.
+  - Validate each explicit name and drop duplicates.
   - Build `AppConfig::named` entries rooted at the app name.
-- **Helper Functions**: `valid_app_name`, `AppConfig::single`, `AppConfig::named`.
+- **Helper Functions**: `default_apps`, `valid_app_name`, `AppConfig::named`.
+
+### `default_apps(root, project) -> Vec<AppConfig>`
+
+- **Input Format**: Workspace root and project name.
+- **Output Format**: One root app configured with a detected source directory, or an empty list.
+- **Brief Process**:
+  - Detect the source directory with `detect_source_dir`.
+  - Return an empty list when no source directory is present.
+  - Otherwise build `AppConfig::single` and set its `src_dir`.
+- **Helper Functions**: `detect_source_dir`, `AppConfig::single`.
+
+### `detect_source_dir(root) -> Option<&'static str>`
+
+- **Input Format**: Workspace root path.
+- **Output Format**: `Some("app")` for Laravel, `Some("src")` for an existing `src/`, or `None`.
+- **Brief Process**:
+  - Detect Laravel when both `composer.json` and `artisan` are files.
+  - Otherwise use the existing `src/` directory when present.
+  - Return `None` when neither layout exists.
+- **Helper Functions**: None.
 
 ### `valid_app_name(name) -> bool`
 
@@ -83,8 +103,9 @@ Scaffolds the standardized repository architecture, installs the pre-commit hook
 ### `scaffold_apps(root, apps, force, log)`
 
 - **Input Format**: Workspace root, app list, force flag, and log buffer.
-- **Output Format**: Creates each app's source and spec directories.
+- **Output Format**: Creates each resolved app's source and spec directories; no-op when the app list is empty.
 - **Brief Process**:
+  - Iterate only resolved apps; skip all directory creation when `apps` is empty.
   - Ensure `<src_dir>/` and `<spec_dir>/` exist.
   - Write `<spec_dir>/.gitkeep`.
   - Write `<app>/README.md` for named apps; the root app uses the project README.

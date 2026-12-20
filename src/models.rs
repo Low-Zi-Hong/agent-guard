@@ -86,6 +86,16 @@ pub enum SpecMirrorMode {
     Error,
 }
 
+/// Line-length enforcement level configured in `agent-guard.toml`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineLengthMode {
+    Off,
+    Warn,
+    #[default]
+    Error,
+}
+
 /// Forbidden-path enforcement level configured in `agent-guard.toml`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -191,6 +201,7 @@ pub struct AgentGuardConfig {
         alias = "ignore_line_length_patterns"
     )]
     pub line_length_ignore: Vec<String>,
+    pub line_length_mode: LineLengthMode,
     pub enforce_claude_pointer: bool,
     pub pointer_files: Vec<String>,
     pub forbid_md_in_src: bool,
@@ -212,6 +223,7 @@ impl Default for AgentGuardConfig {
             max_markdown_lines: MAX_MARKDOWN_LINES,
             max_line_length: MAX_LINE_LENGTH,
             line_length_ignore: Vec::new(),
+            line_length_mode: LineLengthMode::Error,
             enforce_claude_pointer: true,
             pointer_files: vec![CLAUDE_FILE.to_string()],
             forbid_md_in_src: true,
@@ -227,12 +239,11 @@ impl Default for AgentGuardConfig {
 }
 
 impl AgentGuardConfig {
-    /// Parse `agent-guard.toml`, surfacing readable errors to the CLI.
+    /// Parse `agent-guard.toml`, surfacing readable config errors to the CLI.
     pub fn load(path: &Path) -> Result<Self, String> {
         let raw = fs::read_to_string(path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        toml::from_str(&raw)
-            .map_err(|error| format!("invalid TOML in {}: {error}", path.display()))
+        toml::from_str(&raw).map_err(|error| config_parse_error(&raw, &error))
     }
 
     /// Load the TOML configuration and report whether it exists.
@@ -470,6 +481,35 @@ impl Violation {
             }
         }
     }
+}
+
+const CONFIG_FIX_HINT: &str = "human must fix; agents must not edit this file";
+
+fn config_parse_error(raw: &str, error: &toml::de::Error) -> String {
+    let line = config_error_line(raw, error);
+    let compact = error
+        .message()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let reason = if compact.is_empty() {
+        "invalid TOML"
+    } else {
+        compact.as_str()
+    };
+    format!("CONFIG {AGENT_CONFIG_FILE}:{line} {reason} → {CONFIG_FIX_HINT}")
+}
+
+fn config_error_line(raw: &str, error: &toml::de::Error) -> usize {
+    let Some(span) = error.span() else {
+        return 1;
+    };
+    let end = span.start.min(raw.len());
+    raw.as_bytes()[..end]
+        .iter()
+        .filter(|byte| **byte == b'\n')
+        .count()
+        + 1
 }
 
 fn function_location(key: &str) -> (String, usize) {

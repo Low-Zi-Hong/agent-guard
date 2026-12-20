@@ -8,6 +8,9 @@ use crate::models::{
 };
 use crate::scanner::is_source_extension;
 
+const MISSING_SRC_HINT: &str =
+    "human: edit [[apps]] in agent-guard.toml (agents must not edit it)";
+
 /// One architecture policy failure produced outside the size ratchet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyViolation {
@@ -153,6 +156,9 @@ fn check_source_markdown(
     }
     for app in apps {
         let source_dir = app.source_dir(root);
+        if !source_dir.exists() {
+            continue;
+        }
         let mut files = Vec::new();
         if let Err(error) = collect_files(&source_dir, &mut files) {
             let label = display_path(root, &source_dir);
@@ -161,7 +167,7 @@ fn check_source_markdown(
                     Diagnostic::new(
                         label,
                         1,
-                        "src_error",
+                        "src_unreadable",
                         0,
                         1,
                         "fix source directory access and rerun",
@@ -210,6 +216,11 @@ fn check_spec_mirrors(
     let strict = mode == SpecMirrorMode::Error;
     for app in apps {
         let source_dir = app.source_dir(root);
+        if !source_dir.exists() {
+            let label = display_path(root, &source_dir);
+            report.push_warning(missing_source_violation(app, &label));
+            continue;
+        }
         let spec_dir = app.spec_path(root);
         let mut files = Vec::new();
         if let Err(error) = collect_files(&source_dir, &mut files) {
@@ -387,6 +398,21 @@ fn check_handoff(
             )),
         );
     }
+}
+
+fn missing_source_violation(app: &AppConfig, label: &str) -> PolicyViolation {
+    let path = format!("apps.{}", app.name);
+    let diagnostic = Diagnostic::new(
+        path.clone(),
+        1,
+        "src_dir",
+        0,
+        1,
+        MISSING_SRC_HINT,
+    )
+    .with_raw(format!("{path} src_dir '{label}' not found"));
+    PolicyViolation::new("SPEC", path, format!("src_dir '{label}' not found"))
+        .with_diagnostic(diagnostic)
 }
 
 fn push_spec(report: &mut PolicyReport, strict: bool, violation: PolicyViolation) {

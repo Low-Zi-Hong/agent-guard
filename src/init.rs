@@ -29,7 +29,7 @@ pub fn run(options: &InitOptions) -> Result<(), String> {
     let root = env::current_dir()
         .map_err(|error| format!("cannot determine current directory: {error}"))?;
     let project = project_name(&root);
-    let apps = build_apps(&options.apps, &project)?;
+    let apps = build_apps(&root, &options.apps, &project)?;
     let mut log = Vec::new();
     let mut init_md_ready = false;
     let result = (|| -> Result<(), String> {
@@ -71,9 +71,9 @@ fn project_name(root: &Path) -> String {
         .to_string()
 }
 
-fn build_apps(names: &[String], project: &str) -> Result<Vec<AppConfig>, String> {
+fn build_apps(root: &Path, names: &[String], project: &str) -> Result<Vec<AppConfig>, String> {
     if names.is_empty() {
-        return Ok(vec![AppConfig::single(project)]);
+        return Ok(default_apps(root, project));
     }
     let mut seen = BTreeSet::new();
     let mut apps = Vec::new();
@@ -89,6 +89,25 @@ fn build_apps(names: &[String], project: &str) -> Result<Vec<AppConfig>, String>
         }
     }
     Ok(apps)
+}
+
+fn default_apps(root: &Path, project: &str) -> Vec<AppConfig> {
+    let Some(src_dir) = detect_source_dir(root) else {
+        return Vec::new();
+    };
+    let mut app = AppConfig::single(project);
+    app.src_dir = src_dir.to_string();
+    vec![app]
+}
+
+fn detect_source_dir(root: &Path) -> Option<&'static str> {
+    if root.join("composer.json").is_file() && root.join("artisan").is_file() {
+        return Some("app");
+    }
+    if root.join("src").is_dir() {
+        return Some("src");
+    }
+    None
 }
 
 fn valid_app_name(name: &str) -> bool {

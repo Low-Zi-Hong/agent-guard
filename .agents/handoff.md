@@ -2,6 +2,56 @@
 
 Keep the three most recent entries. Prepend new entries at the top.
 
+## [2026-12-19 13:30] v0.1.5 Parts B and C line-length policy and INFO cleanup - Verified
+
+**Changed Files**:
+- `src/models.rs`: added `line_length_mode` (`error`/`warn`/`off`, default `error`) via `LineLengthMode`.
+- `src/line_length.rs`: added exemptions (`class:list`, `cva(`, `cn(`, `clsx(`, `twMerge(`, `data:`, `base64,`, `d="`), directory-prefix and `*`/`**` ignore matching, unmatched-pattern INFO under `--all`, warn/off routing, and structured report buffers.
+- `src/diagnostics.rs`: omit `(+0 more)` and gate `INFO skipped` through `show_skipped`.
+- `src/scanner.rs`: excluded `.example`, `.rules`, `.webmanifest`, `.sh`, `.ps1`, `.lock`, `.code-workspace`, and existing non-code config/doc extensions from unsupported-language summaries.
+- `src/main.rs`: added `check --verbose`, passed `--all`/`--verbose` gating, merged line-length warnings and INFO lines, and preserved exit codes.
+- `spec/line_length.md`, `spec/models.md`, `spec/main.md`, `spec/diagnostics.md`, `spec/scanner.md`, `README.md`: synced contracts and user docs.
+- `tests/v015_part_bc.rs` (new), `tests/hardening.rs`: Part B/C acceptance tests and updated expectations for omitted `(+0 more)` and `.sh` exclusion.
+
+**Decisions**:
+- `line_length_ignore` non-glob entries match complete path/directory prefixes after stripping trailing `/`; globs treat single `*`/`?` as segment-local and `**`/`**/` as directory-spanning.
+- Unmatched ignore-pattern INFO is emitted only in `--all`; `INFO skipped` requires `--all` or `--verbose`; `INFO 0 files checked` remains unchanged for clean empty incremental scans.
+- `Diagnostic::render` suppresses the `more` suffix when the count is zero.
+
+**Guard Status**:
+- `cargo check --all-targets`: passed.
+- `cargo test`: 127 passed, 0 failed (22 unit, 19 check_modes, 25 cli, 12 hardening, 9 init_agent_exm, 1 self_check, 22 v014, 10 v015_part_a, 7 v015_part_bc).
+- `cargo run -- check --all`: `OK`; stderr empty (`.sh`, `.ps1`, and `.code-workspace` are no longer summarized).
+
+**Next Step / Traps**:
+- Changes are uncommitted; stage explicit paths only when asked to commit.
+- Keep `spec/line_length.md` aligned with prefix/glob matching and unmatched INFO behavior; Parts D-F remain out of scope.
+
+## [2026-12-19 12:00] v0.1.5 Part A app paths, config errors, init defaults - Verified
+
+**Changed Files**:
+- `src/checks.rs`: missing app `root`/`src_dir` warnings, `spec_mirror_mode` gating, and `src_unreadable` for unreadable existing source directories.
+- `src/models.rs`: `CONFIG agent-guard.toml:<line>` parse and unknown-enum diagnostics with line extraction.
+- `src/main.rs`: map config load failures to exit code `2` while keeping policy failures at `1`.
+- `src/diagnostics.rs`: raw-lead diagnostic rendering for config-path warnings.
+- `src/init.rs`: detect Laravel `app/` source directories, keep existing `src/` layouts, and skip source/spec/apps scaffolding when no source directory exists.
+- `spec/models.md`, `spec/main.md`, `spec/checks.md`, `spec/diagnostics.md`, `spec/init.md`: synced mirrored contracts.
+- `tests/v015_part_a.rs` (new), `tests/cli.rs`: Part A acceptance coverage and updated init fixtures.
+
+**Decisions**:
+- Missing app source directories warn as `apps.<name> src_dir '<dir>' not found` only when `spec_mirror_mode != "off"`; `md-in-src` is skipped and the check still exits `0`.
+- Invalid `agent-guard.toml` parse/enum errors emit the `CONFIG` diagnostic on stderr and exit `2`; ordinary policy findings stay at `1`.
+- Default `init` sets `src_dir = "app"` for Laravel (`composer.json` + `artisan`), uses `src/` when present, and writes no `src/`, `spec/`, or `[[apps]]` block when neither exists.
+
+**Guard Status**:
+- `cargo check --all-targets`: passed.
+- `cargo test`: 120 passed, 0 failed (22 unit, 19 check_modes, 25 cli, 12 hardening, 9 init_agent_exm, 1 self_check, 22 v014, 10 v015_part_a).
+- `cargo run -- check --all`: `OK`; stderr reports `INFO skipped 3 unsupported files (.code-workspace ×1, .ps1 ×1, .sh ×1)`.
+
+**Next Step / Traps**:
+- Changes are uncommitted; stage explicit paths when asked to commit.
+- Re-run `cargo test` and `agent-guard check --all` after further edits; keep `spec/checks.md` aligned if unreadable-source rules change.
+
 ## [2026-12-18 16:00] v0.1.4 finalized scope items - Verified
 
 **Changed Files**:
@@ -27,56 +77,3 @@ Keep the three most recent entries. Prepend new entries at the top.
 **Next Step / Traps**:
 - Changes are uncommitted; stage explicit paths when asked to commit.
 - Keep new specs `spec/forbidden.md` and `spec/tamper.md` synchronized with any behavior change.
-
-## [2026-12-18 14:30] v0.1.4 hardening batch 2 - Verified
-
-**Changed Files**:
-- `src/cleaner.rs` (new): stateful syntax-aware line cleaner extracted from scanner, with JS-like regex handling and Python `"""`/`'''` multiline triple-quote state.
-- `src/scanner.rs`: added `.mjs`, `.cjs`, `.mts` as supported source extensions; classification helpers for lockfiles, generated/minified assets, excluded static/binary extensions, non-code text, and unsupported code languages; language-agnostic file limits and unsupported-file counts.
-- `src/line_length.rs` (new): configurable `max_line_length` policy with comment, long-URL, path/line ignore-pattern, lockfile, minified-asset, and binary exemptions plus terse `line_length` diagnostics.
-- `src/models.rs`, `agent-guard.toml`, `src/templates.rs`: added `max_line_length` (default `200`) and `line_length_ignore` config with serde aliases.
-- `src/diagnostics.rs`, `src/main.rs`: wired line-length and unsupported findings; added `INFO skipped <N> unsupported files (...)` text summary before `INFO assumptions`, leaving JSON unchanged.
-- `spec/cleaner.md`, `spec/line_length.md` (new), `spec/scanner.md`, `spec/models.md`, `spec/main.md`, `spec/diagnostics.md`, `spec/templates.md`: synced mirrored contracts.
-- `tests/hardening.rs`: six new regressions for `.mjs`/`.cjs`/`.mts`, unsupported-language summaries and file limits, line-length exemptions/minified failure, custom limits, and Python triple-quoted docstrings.
-- `AGENTS.md`, `README.md`, `.agents/handoff.md`: updated architecture map, user docs, and session log.
-
-**Decisions**:
-- `.mjs`, `.cjs`, and `.mts` receive full JS/TS function parsing and file/line limits.
-- Unsupported code languages receive language-agnostic file line limits and one aggregated `INFO skipped` summary keyed by lowercase extension; lockfiles, generated/minified assets, CSS, HTML, static assets, and binaries are skipped entirely.
-- `max_line_length = 0` disables the line-length policy; pure comments, long URL spans, and substring or `*`/`?` wildcard patterns in `line_length_ignore` are exempt.
-- Python triple-quote state preserves whitespace-only lines so multiline docstrings do not hide functions or corrupt indentation-based spans.
-
-**Guard Status**:
-- `cargo check --all-targets`: passed.
-- `cargo test -q`: 88 passed, 0 failed (22 unit, 19 check_modes, 25 cli, 12 hardening, 9 init_agent_exm, 1 self_check).
-- `cargo run -- check --all`: `OK`; stderr reports `INFO skipped 2 unsupported files (.ps1 ×1, .sh ×1)` for the repository install scripts.
-
-**Next Step / Traps**:
-- Changes are uncommitted; stage explicit paths when asked to commit.
-- Keep `spec/cleaner.md` and `spec/line_length.md` in sync with any cleaner or line-length changes.
-
-## [2026-12-18 12:00] v0.1.4 hardening batch 1 - Verified
-
-**Changed Files**:
-- `src/ratchet.rs`: added `CapRaise`, `cap_raises`, and `raise_refusal` for shrink-only cap-raise detection and baseline refusal.
-- `src/main.rs`: added `check --base <ref>` change scoping and cap comparison, `baseline --allow-raise` refusal, and the zero-file incremental `OK (0 files checked; use --all in CI)` message; assumption diffs honor `--base`.
-- `tests/hardening.rs` (new), `tests/check_modes.rs`: six hardening regressions and zero-file expectation updates.
-- `.github/workflows/ci.yml` (new): CI runs `cargo test --locked` and `agent-guard check --all`.
-- `Cargo.toml`, `Cargo.lock`: bumped the crate version from `0.1.3` to `0.1.4`.
-- `.agents/rules.md`, `.agents.exm/rules.md`, `src/agent_exm.rs`: updated preset headers and release fixture tag to `0.1.4` / `v0.1.4`.
-- `spec/main.md`, `spec/ratchet.md`, `README.md`, `AGENTS.md`: synced contracts, CLI docs, and workflow map.
-
-**Decisions**:
-- Cap-raise checks compare `.file-sizes.json` against `--base` (default `HEAD`); lowering, removing, and adding caps are allowed.
-- Incremental scans use `git diff --name-only <ref>` plus untracked files; zero selected files prints the CI hint in text mode only, leaving JSON unchanged.
-- `baseline` refuses cap increases unless `--allow-raise` is passed.
-
-**Guard Status**:
-- `cargo check --all-targets`: passed.
-- `cargo test`: 19 unit + 19 check_modes + 25 cli + 6 hardening + 9 init_agent_exm + 1 self_check tests passed (79 total).
-- `cargo run -- check --all`: `OK`.
-
-**Next Step / Traps**:
-- P0-3, P0-4, and P0-5 remain pending for later batches.
-- Changes are uncommitted; stage explicit paths when asked to commit.
-

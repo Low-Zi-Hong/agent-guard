@@ -81,25 +81,37 @@ Runs architecture policy checks for configured pointer files, Markdown inside so
 ### `check_source_markdown(root, apps, enabled, changed, report)`
 
 - **Input Format**: Workspace root, app list, enforcement flag, changed path set, and report.
-- **Output Format**: Emits `md_in_src 1/0` for Markdown in source directories and `src_error 0/1` for unreadable directories.
+- **Output Format**: Emits `md_in_src 1/0` for Markdown in source directories and `src_unreadable 0/1` only when an existing directory cannot be read.
 - **Brief Process**:
   - Skip when the check is disabled.
-  - Walk each app's `src_dir`.
-  - Report unreadable directories and every selected `.md` file with `md_in_src`.
+  - Skip each app whose `src_dir` does not exist; missing paths never produce findings.
+  - Walk each existing app `src_dir`.
+  - Report unreadable existing directories with `src_unreadable` and every selected `.md` file with `md_in_src`.
   - Use hint `move markdown out of source directory`.
 - **Helper Functions**: `collect_files`, `is_markdown`, `display_path`, `is_selected`, `Diagnostic::new`.
 
 ### `check_spec_mirrors(root, apps, mode, changed, report)`
 
 - **Input Format**: Workspace root, app list, spec mirror mode, changed path set, and report.
-- **Output Format**: Adds `spec_mirror 0/1` findings as `WARN` or `FAIL` with `create <spec_path> with In/Out/Flow contract`.
+- **Output Format**: Adds `spec_mirror 0/1` findings as `WARN` or `FAIL` with `create <spec_path> with In/Out/Flow contract`, plus non-blocking missing-source warnings.
 - **Brief Process**:
   - Skip when `mode` is `Off`; use errors only for `Error`.
+  - For a missing app `src_dir`, emit `WARN apps.<name> src_dir '<dir>' not found → human: edit [[apps]] in agent-guard.toml (agents must not edit it)` and skip that app.
   - Walk each app's `src_dir` and keep selected primary source files.
   - Require `<spec_dir>/<relative-path>.md` for each source file.
-  - Report unreadable source directories as `spec_error 0/1`.
+  - Report unreadable existing source directories as `spec_error 0/1`.
   - Run spec cleanliness (`check_spec_cleanliness`) for each app only when the mode is not `Off`.
-- **Helper Functions**: `collect_files`, `is_primary_source`, `check_spec_cleanliness`, `display_path`, `push_spec`, `is_selected`, `Diagnostic::new`.
+- **Helper Functions**: `collect_files`, `is_primary_source`, `missing_source_violation`, `check_spec_cleanliness`, `display_path`, `push_spec`, `is_selected`, `Diagnostic::new`.
+
+### `missing_source_violation(app, label) -> PolicyViolation`
+
+- **Input Format**: One configured app and its repository-relative missing source path.
+- **Output Format**: Warning violation carrying the exact `apps.<name> src_dir '<dir>' not found` raw lead and human-only edit hint.
+- **Brief Process**:
+  - Build the config key `apps.<name>` and missing `src_dir` message.
+  - Attach a `Diagnostic` with raw lead text and hint `human: edit [[apps]] in agent-guard.toml (agents must not edit it)`.
+  - Keep JSON findings structured while text output uses the raw lead.
+- **Helper Functions**: `Diagnostic::new`, `Diagnostic::with_raw`, `PolicyViolation::with_diagnostic`.
 
 ### `check_spec_cleanliness(root, app, strict, changed, report)`
 

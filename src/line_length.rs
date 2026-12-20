@@ -3,25 +3,39 @@ use std::fs;
 use std::path::Path;
 
 use crate::diagnostics::Diagnostic;
-use crate::models::{AgentGuardConfig, Finding};
+use crate::models::{AgentGuardConfig, Finding, LineLengthMode};
 use crate::scanner;
 
 const RULE: &str = "LINE LENGTH";
 const RULE_ID: &str = "line_length";
 const HINT: &str = "split the line; do not minify";
-const EXEMPT_MARKERS: &[&str] = &["class=", "className=", "http://", "https://"];
+const EXEMPT_MARKERS: &[&str] = &[
+    "class=", "className=", "class:list", "cva(", "cn(", "clsx(", "twMerge(",
+    "http://", "https://", "data:", "base64,", "d=\"",
+];
+
+/// Findings and INFO lines produced by the line-length policy.
+#[derive(Debug, Default)]
+pub struct LineLengthReport {
+    pub errors: Vec<Finding>,
+    pub warnings: Vec<Finding>,
+    pub infos: Vec<String>,
+}
 
 /// Detect code lines longer than `max_line_length` in the selected workspace scope.
-pub fn findings(
+pub fn report(
     root: &Path,
     generated: &BTreeMap<String, serde_json::Value>,
     changed: Option<&BTreeSet<String>>,
     config: &AgentGuardConfig,
-) -> Vec<Finding> {
+    report_unmatched: bool,
+) -> LineLengthReport {
     let limit = config.max_line_length;
-    if limit == 0 {
-        return Vec::new();
+    if limit == 0 || config.line_length_mode == LineLengthMode::Off {
+        return LineLengthReport::default();
     }
+    let patterns = &config.line_length_ignore;
+    let mut matched = vec![false; patterns.len()];
     let generated_paths: BTreeSet<String> = generated
         .keys()
         .map(|key| key.replace('\\', "/"))
@@ -41,23 +55,42 @@ pub fn findings(
         candidates.push((relative, entry.into_path()));
     }
     candidates.sort_by(|left, right| left.0.cmp(&right.0));
-    let mut findings = Vec::new();
+    let mut report = LineLengthReport::default();
     for (relative, path) in candidates {
+        for (index, pattern) in patterns.iter().enumerate() {
+            if path_matches(pattern, &relative) {
+                matched[index] = true;
+            }
+        }
         let Ok(content) = fs::read_to_string(&path) else {
             continue;
         };
         if content.contains('\0') {
             continue;
         }
-        check_content(
-            &relative,
-            &content,
-            limit,
-            &config.line_length_ignore,
-            &mut findings,
-        );
+        let finding = check_content(&relative, &content, limit, patterns, &mut matched);
+        if let Some(finding) = finding {
+            match config.line_length_mode {
+                LineLengthMode::Warn => report.warnings.push(finding),
+                LineLengthMode::Error => report.errors.push(finding),
+                LineLengthMode::Off => {}
+            }
+        }
     }
-    findings
+    if report_unmatched {
+        push_unmatched(&mut report.infos, patterns, &matched);
+    }
+    report
+}
+
+fn push_unmatched(infos: &mut Vec<String>, patterns: &[String], matched: &[bool]) {
+    for (pattern, used) in patterns.iter().zip(matched) {
+        if !used {
+            infos.push(format!(
+                "INFO line_length_ignore pattern '{pattern}' matched no files"
+            ));
+        }
+    }
 }
 
 fn selected(
@@ -78,11 +111,16 @@ fn check_content(
     content: &str,
     limit: usize,
     patterns: &[String],
-    findings: &mut Vec<Finding>,
-) {
+    matched: &mut [bool],
+) -> Option<Finding> {
     let mut first: Option<(usize, usize)> = None;
     let mut more = 0usize;
     for (offset, line) in content.lines().enumerate() {
+        for (index, pattern) in patterns.iter().enumerate() {
+            if line_matches(pattern, line) {
+                matched[index] = true;
+            }
+        }
         let actual = line.chars().count();
         if actual <= limit || should_skip_line(relative, line, patterns) {
             continue;
@@ -93,15 +131,11 @@ fn check_content(
             more += 1;
         }
     }
-    let Some((line_number, actual)) = first else {
-        return;
-    };
+    let (line_number, actual) = first?;
     let message = format!("line {line_number} is {actual} characters (max {limit}, {more} more)");
     let diagnostic =
         Diagnostic::new(relative, line_number, RULE_ID, actual, limit, HINT).with_more(more);
-    findings.push(
-        Finding::new(RULE, Some(relative.to_string()), message).with_diagnostic(diagnostic),
-    );
+    Some(Finding::new(RULE, Some(relative.to_string()), message).with_diagnostic(diagnostic))
 }
 
 fn should_skip_line(relative: &str, line: &str, patterns: &[String]) -> bool {
@@ -109,7 +143,7 @@ fn should_skip_line(relative: &str, line: &str, patterns: &[String]) -> bool {
         return true;
     }
     patterns.iter().any(|pattern| {
-        pattern_matches(pattern, relative) || pattern_matches(pattern, line)
+        path_matches(pattern, relative) || line_matches(pattern, line)
     })
 }
 
@@ -132,15 +166,121 @@ fn is_comment_line(trimmed: &str) -> bool {
         || trimmed.starts_with("* ")
 }
 
-fn pattern_matches(pattern: &str, text: &str) -> bool {
+fn path_matches(pattern: &str, relative: &str) -> bool {
+    let normalized = pattern.replace('\\', "/");
+    let pattern = normalized.trim_end_matches('/');
+    if pattern.is_empty() {
+        return false;
+    }
+    let relative = relative.replace('\\', "/");
+    if pattern.contains('*') || pattern.contains('?') {
+        return glob_match(pattern, &relative);
+    }
+    relative == pattern
+        || relative
+            .strip_prefix(pattern)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn line_matches(pattern: &str, line: &str) -> bool {
     if pattern.is_empty() {
         return false;
     }
     if pattern.contains('*') || pattern.contains('?') {
-        wildcard_match(pattern, text)
+        wildcard_match(pattern, line)
     } else {
-        text.contains(pattern)
+        line.contains(pattern)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GlobToken {
+    Literal(char),
+    Any,
+    Star,
+    GlobStar,
+    GlobStarDir,
+}
+
+fn tokenize_glob(pattern: &str) -> Vec<GlobToken> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        match chars[index] {
+            '*' => {
+                let mut end = index + 1;
+                while end < chars.len() && chars[end] == '*' {
+                    end += 1;
+                }
+                if end - index >= 2 {
+                    if end < chars.len() && chars[end] == '/' {
+                        tokens.push(GlobToken::GlobStarDir);
+                        end += 1;
+                    } else {
+                        tokens.push(GlobToken::GlobStar);
+                    }
+                } else {
+                    tokens.push(GlobToken::Star);
+                }
+                index = end;
+            }
+            '?' => {
+                tokens.push(GlobToken::Any);
+                index += 1;
+            }
+            character => {
+                tokens.push(GlobToken::Literal(character));
+                index += 1;
+            }
+        }
+    }
+    tokens
+}
+
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let tokens = tokenize_glob(&pattern.replace('\\', "/"));
+    let chars: Vec<char> = text.replace('\\', "/").chars().collect();
+    let mut next = vec![false; chars.len() + 1];
+    next[chars.len()] = true;
+    for token in tokens.iter().rev() {
+        let mut current = vec![false; chars.len() + 1];
+        for index in (0..=chars.len()).rev() {
+            current[index] = match token {
+                GlobToken::Literal(character) => {
+                    index < chars.len()
+                        && chars[index] == *character
+                        && next[index + 1]
+                }
+                GlobToken::Any => {
+                    index < chars.len() && chars[index] != '/' && next[index + 1]
+                }
+                GlobToken::Star => {
+                    next[index]
+                        || (index < chars.len()
+                            && chars[index] != '/'
+                            && current[index + 1])
+                }
+                GlobToken::GlobStar => {
+                    next[index] || (index < chars.len() && current[index + 1])
+                }
+                GlobToken::GlobStarDir => {
+                    next[index]
+                        || next_directory_match(&current, &chars, index)
+                }
+            };
+        }
+        next = current;
+    }
+    next[0]
+}
+
+fn next_directory_match(current: &[bool], chars: &[char], start: usize) -> bool {
+    let mut index = start;
+    while index < chars.len() && chars[index] != '/' {
+        index += 1;
+    }
+    index < chars.len() && current[index + 1]
 }
 
 fn wildcard_match(pattern: &str, text: &str) -> bool {
@@ -178,11 +318,19 @@ mod tests {
 
     #[test]
     fn wildcard_patterns_match_paths_and_lines() {
-        assert!(wildcard_match("*.min.js", "src/app.min.js"));
-        assert!(wildcard_match("src/*", "src/app.js"));
-        assert!(!wildcard_match("*.ts", "src/app.js"));
-        assert!(pattern_matches("generated", "src/generated/code.js"));
-        assert!(pattern_matches("// eslint", "  // eslint-disable-line"));
+        assert!(glob_match("*.min.js", "app.min.js"));
+        assert!(!glob_match("*.min.js", "src/app.min.js"));
+        assert!(glob_match("src/*", "src/app.js"));
+        assert!(!glob_match("src/*", "src/nested/app.js"));
+        assert!(glob_match("src/**/*.ts", "src/app.ts"));
+        assert!(glob_match("src/**/*.ts", "src/nested/app.ts"));
+        assert!(path_matches("src/generated", "src/generated/a.ts"));
+        assert!(path_matches("src/generated/", "src/generated/a.ts"));
+        assert!(!path_matches("src/generated", "src/generated2/a.ts"));
+        assert!(!path_matches("src/generated", "other/src/generated/a.ts"));
+        assert!(path_matches("src/**/*.ts", "src/nested/deep/a.ts"));
+        assert!(path_matches("src/**/fixtures/*.ts", "src/fixtures/a.ts"));
+        assert!(line_matches("// eslint", "  // eslint-disable-line"));
     }
 
     #[test]
@@ -190,9 +338,16 @@ mod tests {
         assert!(line_exempt("const el = <div className=\"p-4 text-sm\" />;"));
         assert!(line_exempt("const html = '<div class=\"flex items-center\">';"));
         assert!(line_exempt(
+            "const el = cva(\"flex items-center justify-between\");"
+        ));
+        assert!(line_exempt(
+            "const svg = '<path d=\"M0 0 L100 100 L200 200\" />';"
+        ));
+        assert!(line_exempt(
             "const url = \"https://example.com/abcdefghijklmnopqrstuvwxyz\";"
         ));
         assert!(line_exempt("const url = \"http://example.com/abcdef\";"));
+        assert!(line_exempt("const data = \"data:image/png;base64,AAAA\";"));
         assert!(!line_exempt("const value = \"short\"; // padded code"));
     }
 

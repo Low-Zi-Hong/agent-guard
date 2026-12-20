@@ -45,6 +45,15 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
   - `Error` records failures.
 - **Helper Functions**: None.
 
+### `LineLengthMode`
+- **Input Format**: Lowercase TOML string: `off`, `warn`, or `error`.
+- **Output Format**: Enforcement level for the line-length check.
+- **Brief Process**:
+  - `Off` skips line-length checks.
+  - `Warn` records warnings without failing.
+  - `Error` records failures and is the default.
+- **Helper Functions**: None.
+
 ### `ForbiddenPathsMode`
 - **Input Format**: Lowercase TOML string: `off`, `warn`, or `error`.
 - **Output Format**: Enforcement level for Git-tracked forbidden paths.
@@ -77,6 +86,7 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 - **Brief Process**:
   - Default `max_file_lines`, `max_function_lines`, `max_markdown_lines`, and `max_line_length` to 600, 80, 250, and 200.
   - Default `line_length_ignore` to an empty list and accept alias keys such as `line_length_ignore_patterns` and `max_line_length_ignore`.
+  - Default `line_length_mode` to `error` and accept `off`/`warn`/`error` values.
   - Default pointer and pure-source checks to enabled, `pointer_files` to `["CLAUDE.md"]`, and keep `enforce_claude_pointer` as the compatibility switch.
   - Default `forbidden_paths_mode` to `off` with empty `forbidden_paths_extra` and `forbidden_paths_allow`.
   - Default spec mode to `off` and handoff to `false`; accept `handoff` and `handoff_check` aliases.
@@ -123,11 +133,13 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
 
 ### `AgentGuardConfig::load(path) -> Result<Self, String>`
 - **Input Format**: Path to `agent-guard.toml`.
-- **Output Format**: Parsed configuration or a readable error string.
+- **Output Format**: Parsed configuration, an I/O error string, or `CONFIG agent-guard.toml:<line> <reason> → human must fix; agents must not edit this file`.
 - **Brief Process**:
   - Read the file and report I/O failures with the path.
-  - Parse TOML and report parse failures with the path.
-- **Helper Functions**: None.
+  - Parse TOML/deserialize enums; normalize the parse reason to one line.
+  - Derive the 1-based config line from the TOML error span, defaulting to line `1`.
+  - Render the `CONFIG` diagnostic for parse errors and unknown enum values.
+- **Helper Functions**: `config_parse_error`, `config_error_line`.
 
 ### `AgentGuardConfig::load_or_default(path) -> Result<(Self, bool), String>`
 - **Input Format**: Path to `agent-guard.toml`.
@@ -159,6 +171,15 @@ Defines the persisted ratchet schema, the `agent-guard.toml` architecture and pr
   - Return a clone of `apps` when non-empty.
   - Otherwise return `AppConfig::root_app()`.
 - **Helper Functions**: `AppConfig::root_app`.
+
+### `config_parse_error(raw, error)` and `config_error_line(raw, error)`
+- **Input Format**: Raw TOML text and a `toml::de::Error` from parsing or enum deserialization.
+- **Output Format**: `CONFIG agent-guard.toml:<line> <reason> → human must fix; agents must not edit this file`, plus the 1-based line.
+- **Brief Process**:
+  - Normalize `error.message()` whitespace into one line, falling back to `invalid TOML`.
+  - Count newlines before the error span start to derive the 1-based line, defaulting to `1`.
+  - Render the exact `CONFIG` diagnostic and human-only fix hint.
+- **Helper Functions**: `AgentGuardConfig::load`, `config_error_line`.
 
 ### `Finding::new(rule, path, message) -> Self`
 - **Input Format**: Rule label, optional path, and message.

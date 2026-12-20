@@ -230,6 +230,7 @@ fn check_fails_about_a_missing_spec_mirror_in_error_mode() {
 #[test]
 fn init_scaffolds_a_single_app_repository() {
     let repo = TestRepo::new();
+    fs::create_dir_all(repo.path("src")).expect("cannot create src directory");
     let output = repo.run(&["init"]);
     assert_passes(&output);
     for path in [
@@ -255,6 +256,7 @@ fn init_scaffolds_a_single_app_repository() {
 #[test]
 fn init_agents_md_includes_jit_spec_loading_and_repository_map() {
     let repo = TestRepo::new();
+    fs::create_dir_all(repo.path("src")).expect("cannot create src directory");
     assert_passes(&repo.run(&["init"]));
     let agents = fs::read_to_string(repo.path("AGENTS.md")).expect("cannot read AGENTS.md");
     assert_contains(
