@@ -81,6 +81,12 @@ impl TestRepo {
     }
 
     fn run_env(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        self.command(args, env)
+            .output()
+            .expect("cannot execute agent-guard")
+    }
+
+    fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_agent-guard"));
         command
             .args(args)
@@ -91,7 +97,7 @@ impl TestRepo {
         for (key, value) in env {
             command.env(key, value);
         }
-        command.output().expect("cannot execute agent-guard")
+        command
     }
 
     fn git(&self, args: &[&str]) {
@@ -504,7 +510,12 @@ fn max_threshold_raise_fails_unless_env_allows() {
         "FAIL agent-guard.toml:1 limit_raised 700/600 → revert max_file_lines or set AGENT_GUARD_ALLOW_RAISE=1\n"
     );
 
-    let allowed = repo.run_env(&["check"], &[("AGENT_GUARD_ALLOW_RAISE", "1")]);
+    let allowed = repo
+        .command(&["check"], &[("AGENT_GUARD_ALLOW_RAISE", "1")])
+        .env_remove("CI")
+        .env_remove("GITHUB_ACTIONS")
+        .output()
+        .expect("cannot execute agent-guard");
     assert!(allowed.status.success(), "stderr:\n{}", stderr(&allowed));
     assert_eq!(stdout(&allowed), "OK\n");
     assert_eq!(stderr(&allowed), "");
